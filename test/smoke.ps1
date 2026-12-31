@@ -37,11 +37,16 @@ Check (-not $p.HasExited) 'a tiny mouse nudge does not close it'
 Check ($p.WaitForExit(4000)) 'moving the mouse closes it'
 if (-not $p.HasExited) { $p.Kill() }
 
-$form = New-Object System.Windows.Forms.Form; $form.Text = 'Fake Windows dialog'; $form.Width = 420; $form.Height = 320; $form.TopMost = $true; $form.Show()
+$form = New-Object System.Windows.Forms.Form; $form.Text = 'Fake Windows dialog'; $form.Width = 420; $form.Height = 320; $form.TopMost = $true; $form.StartPosition = 'Manual'; $form.Left = 100; $form.Top = 80
+$form.Show(); $form.Hide(); $form.Show() # the first Show can be swallowed when the runner starts hidden
 $p = Run "/p $($form.Handle)"
 for ($i = 0; $i -lt 200; $i++) { [System.Windows.Forms.Application]::DoEvents(); Start-Sleep -Milliseconds 100 }
 Check (-not $p.HasExited) 'preview keeps running'
 Shot 'preview' | Out-Null
+$c = $form.RectangleToScreen($form.ClientRectangle); $bmp = New-Object System.Drawing.Bitmap $c.Width, $c.Height; $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($c.Location, [System.Drawing.Point]::Empty, $c.Size); $g.Dispose()
+$dark = 0; $seen = @{}; $all = 0; for ($x = 0; $x -lt $c.Width; $x += 5) { for ($y = 0; $y -lt $c.Height; $y += 5) { $q = $bmp.GetPixel($x, $y); $all++; $seen[$q.ToArgb()] = 1; if ($q.GetBrightness() -lt 0.5) { $dark++ } } }; $bmp.Dispose()
+Write-Host "inside the preview: $($seen.Count) colors, $dark of $all dark"
+Check ($seen.Count -gt 25 -and $dark -gt $all / 3) 'preview draws the simulation inside the dialog'
 $form.Close(); $form.Dispose()
 Check ($p.WaitForExit(5000)) 'preview closes with the dialog'
 if (-not $p.HasExited) { $p.Kill() }
@@ -54,7 +59,7 @@ Check ($p.WaitForExit(5000)) 'settings window closes'
 if (-not $p.HasExited) { $p.Kill() }
 
 if (Test-Path $log) { Write-Host '--- log'; Get-Content $log }
-if ($env:PRINT_SHOTS -eq 'true') { # one combined image, since the log drops all but the first very long line
+if ($env:PRINT_SHOTS -eq 'true') { # one combined image; read it from the raw job log
   $all = New-Object System.Drawing.Bitmap 1500, 400; $g = [System.Drawing.Graphics]::FromImage($all); $x = 0
   foreach ($n in 'fullscreen', 'preview', 'settings') { $src = [System.Drawing.Image]::FromFile("$PWD\shots\$n.png"); $g.DrawImage($src, $x, 0, 500, [int](500 * $src.Height / $src.Width)); $src.Dispose(); $x += 500 }
   $ms = New-Object System.IO.MemoryStream; $all.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg); Write-Host "SHOT all $([Convert]::ToBase64String($ms.ToArray()))"
