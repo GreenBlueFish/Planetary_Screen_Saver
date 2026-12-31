@@ -54,10 +54,9 @@ Check ($p.WaitForExit(5000)) 'settings window closes'
 if (-not $p.HasExited) { $p.Kill() }
 
 if (Test-Path $log) { Write-Host '--- log'; Get-Content $log }
-if ($env:PRINT_SHOTS -eq 'true') {
-  Get-ChildItem shots/*.png | ForEach-Object {
-    $src = [System.Drawing.Image]::FromFile($_.FullName); $small = New-Object System.Drawing.Bitmap $src, 640, ([int](640 * $src.Height / $src.Width)); $ms = New-Object System.IO.MemoryStream
-    $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg); Write-Host "SHOT $($_.BaseName) $([Convert]::ToBase64String($ms.ToArray()))"; Start-Sleep 2
-  }
+if ($env:PRINT_SHOTS -eq 'true') { # one combined image, since the log drops all but the first very long line
+  $all = New-Object System.Drawing.Bitmap 1500, 400; $g = [System.Drawing.Graphics]::FromImage($all); $x = 0
+  foreach ($n in 'fullscreen', 'preview', 'settings') { $src = [System.Drawing.Image]::FromFile("$PWD\shots\$n.png"); $g.DrawImage($src, $x, 0, 500, [int](500 * $src.Height / $src.Width)); $src.Dispose(); $x += 500 }
+  $ms = New-Object System.IO.MemoryStream; $all.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg); Write-Host "SHOT all $([Convert]::ToBase64String($ms.ToArray()))"
 }
 if ($fails.Count) { throw "$($fails.Count) check(s) failed" }
