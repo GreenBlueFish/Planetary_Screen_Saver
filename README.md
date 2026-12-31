@@ -13,7 +13,7 @@ Open `Planet_Sim/index.html` in a browser to run it. There is nothing to install
 
 ### What's real and what isn't
 
-- Flights between planets are real orbits, solved between where the planets actually are on the launch and arrival dates. Mars launches wait for a workable window.
+- Flights between planets are real orbits, solved between where the planets actually are on the launch and arrival dates. Launches from Earth to Mars wait for a workable window.
 - Slingshots (pink) go past Venus or Jupiter. The speed relative to that planet matches on the way in and out, and the turn is one its gravity could make. The bend is drawn wide of the planet so you can see it.
 - Earth-Moon trips are drawn by eye, because the Moon is drawn much closer than it really is.
 - Planet sizes and distances are compressed so everything is visible, and moons orbit on their own slower clock.
