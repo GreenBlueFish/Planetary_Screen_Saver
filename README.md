@@ -4,7 +4,7 @@ A Windows screen saver with a solar system, rockets, the three-body problem, col
 
 ## Install
 
-1. Download `PlanetarySim.scr` from [Releases](https://github.com/GreenBlueFish/Planetary_Screen_Saver/releases/latest).
+1. Download `PlanetarySim.scr` from [the download folder](https://github.com/GreenBlueFish/Planetary_Screen_Saver/raw/main/download/PlanetarySim.scr).
 2. Put it somewhere it can stay, because Windows runs it from there.
 3. Right-click it and choose **Install**.
 
@@ -24,7 +24,7 @@ You need [Go](https://go.dev/dl/) 1.23 or newer.
 go build -trimpath -ldflags "-s -w -H windowsgui" -o PlanetarySim.scr .
 ```
 
-GitHub also builds and tests it on every push. Pushing a tag such as `v1.1` makes a new release.
+GitHub also builds and tests it on every push. Pushing a tag such as `v1.0` also makes a release with the file attached. The copy in `download` is not updated automatically, so replace it when you change something.
 
 ## Scenes
 
