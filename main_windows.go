@@ -222,7 +222,13 @@ func quit() {
 	for _, v := range views {
 		v.ShuttingDown()
 	}
-	os.Exit(0) // the browser processes close with their host
+	exit()
+}
+
+// exit ends the process at once. A normal exit can hang while the browser unloads; its helper processes close with their host.
+func exit() {
+	_ = windows.TerminateProcess(windows.CurrentProcess(), 0)
+	os.Exit(0)
 }
 
 func str(s string) uintptr { p, _ := windows.UTF16PtrFromString(s); return uintptr(unsafe.Pointer(p)) }
@@ -372,12 +378,16 @@ func preview(dir string, parent uintptr) {
 	var r rect
 	pGetClientRect.Call(parent, uintptr(unsafe.Pointer(&r)))
 	h := createWindow(0, appName, "", wsChild|wsVisible|wsClipChildren, r, parent)
-	onTimer = func() { // close with the dialog
-		if ok, _, _ := pIsWindow.Call(parent); ok == 0 {
-			quit()
+	go func() { // close with the dialog, even if this window never hears about it
+		for {
+			time.Sleep(300 * time.Millisecond)
+			a, _, _ := pIsWindow.Call(parent)
+			b, _, _ := pIsWindow.Call(h)
+			if a == 0 || b == 0 {
+				exit()
+			}
 		}
-	}
-	pSetTimer.Call(h, 1, 250, 0)
+	}()
 	browser(h, "preview", "low_power", pageURL(dir, "saver.html", loadSettings().query(true)), nil)
 	loop()
 }

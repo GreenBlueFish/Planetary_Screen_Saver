@@ -3,7 +3,7 @@ $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Windows.Forms, System.Drawing
 Add-Type @'
 using System; using System.Runtime.InteropServices;
-public static class U { [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); public struct R { public int L, T, Rt, B; } [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out R r); }
+public static class U { [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, UIntPtr e); [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y); [DllImport("user32.dll", CharSet = CharSet.Unicode)] public static extern IntPtr FindWindow(string c, string t); [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l); }
 '@
 New-Item -ItemType Directory -Force shots | Out-Null
 $exe = (Resolve-Path PlanetarySim.scr).Path
@@ -44,7 +44,9 @@ Previews | ForEach-Object { Write-Host "dialog started: $($_.CommandLine)" }
 Get-Process | Where-Object MainWindowTitle | ForEach-Object { Write-Host "window: $($_.ProcessName) '$($_.MainWindowTitle)'" }
 Check ((Previews).Count -ge 1) 'Windows starts the preview'
 Shot 'preview' | Out-Null
-$dlg.Refresh(); $dlg.CloseMainWindow() | Out-Null; Start-Sleep 5; if (-not $dlg.HasExited) { $dlg.Kill(); Start-Sleep 3 }
+$h = [U]::FindWindow([NullString]::Value, 'Screen Saver Settings'); Write-Host "dialog window $h, launcher exited: $($dlg.HasExited)"
+[U]::PostMessage($h, 0x10, [IntPtr]::Zero, [IntPtr]::Zero) | Out-Null; Start-Sleep 4 # WM_CLOSE, like clicking the X
+Check ([U]::FindWindow([NullString]::Value, 'Screen Saver Settings') -eq [IntPtr]::Zero) 'the dialog closes'
 Check ((Previews).Count -eq 0) 'the preview closes with the dialog'
 Get-Process PlanetarySim* -ErrorAction SilentlyContinue | Stop-Process -Force
 
