@@ -54,4 +54,10 @@ Check ($p.WaitForExit(5000)) 'settings window closes'
 if (-not $p.HasExited) { $p.Kill() }
 
 if (Test-Path $log) { Write-Host '--- log'; Get-Content $log }
+if ($env:PRINT_SHOTS -eq 'true') {
+  Get-ChildItem shots/*.png | ForEach-Object {
+    $src = [System.Drawing.Image]::FromFile($_.FullName); $small = New-Object System.Drawing.Bitmap $src, 640, ([int](640 * $src.Height / $src.Width)); $ms = New-Object System.IO.MemoryStream
+    $small.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg); Write-Host "SHOT $($_.BaseName) $([Convert]::ToBase64String($ms.ToArray()))"
+  }
+}
 if ($fails.Count) { throw "$($fails.Count) check(s) failed" }

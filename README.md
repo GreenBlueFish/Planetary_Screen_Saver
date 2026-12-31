@@ -1,8 +1,30 @@
 # Planetary Screen Saver
 
-A WebGL2 space simulation meant to be dropped into a screensaver. It is not packaged as one yet.
+A Windows screen saver with a solar system, rockets, the three-body problem, colliding galaxies and a black hole.
 
-Open `Planet_Sim/index.html` in a browser to run it. There is nothing to install or build.
+## Install
+
+1. Download `PlanetarySim.scr` from [Releases](https://github.com/GreenBlueFish/Planetary_Screen_Saver/releases/latest).
+2. Put it somewhere it can stay, because Windows runs it from there.
+3. Right-click it and choose **Install**.
+
+Windows may warn about an unknown publisher, because the file isn't signed. Choose **More info**, then **Run anyway**.
+
+It needs Windows 10 or 11 and the Microsoft Edge WebView2 Runtime, which Windows 11 includes.
+
+**Settings** in the Windows screen saver dialog lets you pick the scenes, switch between a quiet mode (low-power GPU, 30 fps, the default) and a smooth one (fast GPU, 60 fps), and show scene names. If something goes wrong, look in `%LOCALAPPDATA%\PlanetaryScreenSaver\log.txt`.
+
+To see the simulation without installing it, open `Planet_Sim/index.html` in a browser.
+
+## Build it yourself
+
+You need [Go](https://go.dev/dl/) 1.23 or newer.
+
+```powershell
+go build -trimpath -ldflags "-s -w -H windowsgui" -o PlanetarySim.scr .
+```
+
+GitHub also builds and tests it on every push. Pushing a tag such as `v1.1` makes a new release.
 
 ## Scenes
 
@@ -23,9 +45,12 @@ Open `Planet_Sim/index.html` in a browser to run it. There is nothing to install
 
 - `Planet_Sim/space-sim.js`: the whole simulation, no UI and no dependencies
 - `Planet_Sim/earth-map.js`, `Planet_Sim/planet-maps.js`: the map images. Optional, but without them the surfaces are invented
-- `Planet_Sim/index.html`: demo page with controls
+- `Planet_Sim/index.html`: browser demo with controls
+- `Planet_Sim/saver.html`, `Planet_Sim/settings.html`: what the screen saver shows full screen, and its settings window
+- `main_windows.go`: the Windows program that shows those pages, with everything built in
+- `test/smoke.ps1`: runs the screen saver on Windows and checks that it draws and closes properly
 
-## Using it in a screensaver
+## Using the simulation in your own page
 
 ```html
 <canvas id="c" style="position:fixed;inset:0;width:100%;height:100%"></canvas>

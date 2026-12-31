@@ -2,6 +2,11 @@ name: Build screen saver
 on:
   push:
   workflow_dispatch:
+    inputs:
+      print_shots:
+        description: Print small copies of the screenshots to the log as base64
+        type: boolean
+        default: false
 permissions:
   contents: write
 jobs:
@@ -16,6 +21,8 @@ jobs:
         run: go build -trimpath -ldflags "-s -w -H windowsgui" -o "PlanetarySim.scr" .
       - name: Try it on Windows
         shell: pwsh
+        env:
+          PRINT_SHOTS: ${{ inputs.print_shots }}
         run: ./test/smoke.ps1
       - uses: actions/upload-artifact@v4
         if: always()
