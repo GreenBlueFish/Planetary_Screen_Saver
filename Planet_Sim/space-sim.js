@@ -7,6 +7,9 @@
  *
  * Options   scene    'solar' | 'threebody' | 'galaxies' | 'blackhole'
  *           cycle    move to the next scene when one finishes (default true)
+ *           scenes   which scenes to cycle through (default all), e.g. ['solar', 'blackhole']
+ *           fps      frame rate cap, 0 for none (default 30)
+ *           power    'low-power' (default) or 'high-performance': which GPU to ask for
  *           maxScale highest device pixel ratio to render at (default 2)
  *           onLabel  (title, detail) => {}   text for an optional caption
  *           onScene  (name) => {}
@@ -191,8 +194,8 @@ const QUAD = HEAD + `out vec2 uv;void main(){uv=vec2(float(gl_VertexID&1),float(
 
 /* ---------- renderer ---------- */
 class Renderer {
-  constructor(canvas) {
-    const gl = this.gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: 'high-performance' });
+  constructor(canvas, power) {
+    const gl = this.gl = canvas.getContext('webgl2', { alpha: false, antialias: false, depth: false, powerPreference: power });
     if (!gl) throw new Error('WebGL2 is not available');
     this.canvas = canvas;
     this.hdr = !!gl.getExtension('EXT_color_buffer_float') || !!gl.getExtension('EXT_color_buffer_half_float');
@@ -671,22 +674,22 @@ class BlackHole {
 const SCENES = { solar: Solar, threebody: ThreeBody, galaxies: Galaxies, blackhole: BlackHole };
 class SpaceSim {
   constructor(canvas, o = {}) {
-    this.canvas = canvas; this.o = o; this.cycle = o.cycle !== false; this.speed = o.speed || 1; this.paused = false; this.clock = 0; this.q = 1; this.slow = 0; this.fast = 0; this.user = { y: 0, p: 0, z: 1, idle: 99 }; this.label = '';
-    this.r = new Renderer(canvas); this.load(SCENES[o.scene] ? o.scene : 'solar');
-    this.frame = this.frame.bind(this); this.lost = e => { e.preventDefault(); this.dead = true; }; this.back = () => { this.r = new Renderer(canvas); this.dead = false; this.load(this.name); };
+    this.canvas = canvas; this.o = o; this.fps = o.fps === undefined ? 30 : o.fps; this.power = o.power || 'low-power'; this.list = (o.scenes || []).filter(n => SCENES[n]); if (!this.list.length) this.list = Object.keys(SCENES); this.cycle = o.cycle !== false; this.speed = o.speed || 1; this.paused = false; this.clock = 0; this.q = 1; this.slow = 0; this.fast = 0; this.user = { y: 0, p: 0, z: 1, idle: 99 }; this.label = '';
+    this.r = new Renderer(canvas, this.power); this.load(SCENES[o.scene] ? o.scene : this.list[0]);
+    this.frame = this.frame.bind(this); this.lost = e => { e.preventDefault(); this.dead = true; }; this.back = () => { this.r = new Renderer(canvas, this.power); this.dead = false; this.load(this.name); };
     canvas.addEventListener('webglcontextlost', this.lost); canvas.addEventListener('webglcontextrestored', this.back);
   }
   load(name) { if (this.scene && !this.dead) this.scene.dispose(); this.name = name; this.scene = new SCENES[name](this.r); this.time = 0; this.fade = 0; this.want = null; this.scene.step(1e-4, 0); if (this.o.onScene) this.o.onScene(name); }
   setScene(name) { if (SCENES[name] && name !== this.name) { this.want = name; if (this.paused || !this.raf) { this.load(name); this.fade = 1; this.render(); } } else this.want = null; }
-  next() { const k = Object.keys(SCENES); this.setScene(k[(k.indexOf(this.want || this.name) + 1) % k.length]); }
+  next() { const k = this.list, n = k[(k.indexOf(this.want || this.name) + 1) % k.length]; if (n === this.name) this.want = n; else this.setScene(n); } // a lone scene restarts
   orbit(dx, dy) { const u = this.user; u.y -= dx; u.p += dy; u.idle = 0; if (this.paused) this.render(); }
   zoom(f) { const u = this.user; u.z = clamp(u.z * f, .35, 3); u.idle = 0; if (this.paused) this.render(); }
   start() { if (!this.raf) { this.last = 0; this.raf = requestAnimationFrame(this.frame); } }
   stop() { cancelAnimationFrame(this.raf); this.raf = 0; }
   frame(ms) {
-    this.raf = requestAnimationFrame(this.frame); const real = this.last ? (ms - this.last) / 1000 : 1 / 60; this.last = ms; if (this.dead || this.paused) return;
-    // lower the internal resolution if the machine cannot hold about 40 fps
-    if (real < .25) { if (real > .026) { this.slow++; this.fast = 0; } else { this.slow = Math.max(0, this.slow - .5); this.fast++; } if (this.slow > 45 && this.q > .45) { this.q *= .85; this.slow = 0; } if (this.fast > 1500 && this.q < 1) { this.q = Math.min(1, this.q * 1.1); this.fast = 0; } }
+    this.raf = requestAnimationFrame(this.frame); if (this.fps && this.last && ms - this.last < 1000 / this.fps - 3) return; const real = this.last ? (ms - this.last) / 1000 : 1 / 60; this.last = ms; if (this.dead || this.paused) return;
+    // lower the internal resolution if the machine cannot hold the frame rate
+    if (real < .25) { if (real > Math.max(.026, 1.3 / (this.fps || 60))) { this.slow++; this.fast = 0; } else { this.slow = Math.max(0, this.slow - .5); this.fast++; } if (this.slow > 45 && this.q > .45) { this.q *= .85; this.slow = 0; } if (this.fast > 1500 && this.q < 1) { this.q = Math.min(1, this.q * 1.1); this.fast = 0; } }
     this.tick(Math.min(real, .05)); this.render();
   }
   tick(real) {

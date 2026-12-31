@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8"><title>Planetary Screen Saver settings</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;padding:20px 24px;background:#11100e;color:#f4efe6;color-scheme:dark;font:15px/1.4 "Segoe UI",system-ui,sans-serif;user-select:none}
+h1{font-size:20px;font-weight:600;margin:0 0 14px}
+fieldset{border:0;padding:0;margin:0 0 16px}legend{padding:0;margin-bottom:4px;color:#b8b0a2}
+label{display:flex;gap:10px;align-items:center;min-height:32px}input{width:17px;height:17px;margin:0;accent-color:#ffb45c}
+.b{display:flex;gap:8px;justify-content:flex-end;margin-top:20px}
+button{font:inherit;min-height:36px;padding:0 16px;border:0;border-radius:6px;background:#33302b;color:inherit}button:hover{background:#474239}
+#save{background:#ffb45c;color:#1b1206;font-weight:600}#test{margin-right:auto}:focus-visible{outline:2px solid #fff;outline-offset:2px}
+</style></head><body><h1>Planetary Screen Saver</h1>
+<form id="f">
+<fieldset><legend>Scenes to show</legend>
+<label><input type="checkbox" name="scenes" value="solar">Solar system and rockets</label>
+<label><input type="checkbox" name="scenes" value="threebody">Three-body problem</label>
+<label><input type="checkbox" name="scenes" value="galaxies">Galaxy collision</label>
+<label><input type="checkbox" name="scenes" value="blackhole">Black hole</label></fieldset>
+<fieldset><legend>Performance</legend>
+<label><input type="radio" name="mode" value="low">Quiet: low-power GPU, 30 fps</label>
+<label><input type="radio" name="mode" value="high">Smooth: fast GPU, 60 fps</label></fieldset>
+<fieldset><legend>Display</legend>
+<label><input type="checkbox" name="captions">Show scene names and dates</label>
+<label><input type="checkbox" name="allMonitors">Run on every monitor (others stay black if off)</label></fieldset>
+<div class="b"><button type="button" id="test">Try it</button><button type="button" id="cancel">Cancel</button><button id="save">Save</button></div>
+</form>
+<script>{
+const f = document.getElementById('f'), $ = i => document.getElementById(i), send = o => window.chrome?.webview?.postMessage(JSON.stringify(o));
+let s = {}; try { s = JSON.parse(new URLSearchParams(location.search).get('s')) || {}; } catch {}
+const on = s.scenes?.length ? s.scenes : ['solar', 'threebody', 'galaxies', 'blackhole'];
+f.querySelectorAll('[name=scenes]').forEach(e => e.checked = on.includes(e.value));
+f.elements.mode.value = s.mode === 'high' ? 'high' : 'low'; f.elements.captions.checked = !!s.captions; f.elements.allMonitors.checked = s.allMonitors !== false;
+const read = () => ({ scenes: [...f.querySelectorAll('[name=scenes]:checked')].map(e => e.value), mode: f.elements.mode.value, captions: f.elements.captions.checked, allMonitors: f.elements.allMonitors.checked });
+const ok = () => { const n = read().scenes.length; $('save').disabled = $('test').disabled = !n; }; f.addEventListener('change', ok);
+f.addEventListener('submit', e => { e.preventDefault(); send({ action: 'save', settings: read() }); });
+$('test').onclick = () => send({ action: 'test', settings: read() }); $('cancel').onclick = () => send({ action: 'cancel' });
+addEventListener('keydown', e => e.key === 'Escape' && send({ action: 'cancel' })); addEventListener('contextmenu', e => e.preventDefault());
+}</script></body></html>

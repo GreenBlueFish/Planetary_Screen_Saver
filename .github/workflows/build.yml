@@ -1,0 +1,32 @@
+name: Build screen saver
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.23'
+      - name: Build
+        run: go build -trimpath -ldflags "-s -w -H windowsgui" -o "PlanetarySim.scr" .
+      - name: Try it on Windows
+        shell: pwsh
+        run: ./test/smoke.ps1
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: PlanetarySim
+          path: |
+            PlanetarySim.scr
+            shots/
+      - name: Release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: pwsh
+        run: gh release create $env:GITHUB_REF_NAME PlanetarySim.scr --title "Planetary Screen Saver $env:GITHUB_REF_NAME" --notes "Download PlanetarySim.scr, right-click it and choose Install."
