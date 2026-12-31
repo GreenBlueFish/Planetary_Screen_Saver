@@ -27,6 +27,8 @@ function Check($ok, $what) { if ($ok) { Write-Host "PASS $what" } else { Write-H
 $p = Run '/s'; Start-Sleep 25
 Check (-not $p.HasExited) 'full screen keeps running'
 Check ((Shot 'fullscreen') -gt 60) 'full screen draws the simulation'
+Check ((Get-Content $log -Raw) -match 'picture is showing') 'it sees its own picture'
+Check ((Get-Content $log -Raw) -match '"frames":\d\d') 'the page reports back to the log'
 [U]::keybd_event(0x20, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120; [U]::keybd_event(0x20, 0, 2, [UIntPtr]::Zero)
 Check ($p.WaitForExit(4000)) 'a key press closes it'
 if (-not $p.HasExited) { $p.Kill() }

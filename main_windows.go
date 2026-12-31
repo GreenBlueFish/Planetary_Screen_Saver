@@ -159,6 +159,15 @@ var (
 	pMessageBox       = user32.NewProc("MessageBoxW")
 	pGetStockObject   = gdi32.NewProc("GetStockObject")
 	pCoInitialize     = ole32.NewProc("CoInitializeEx")
+	pGetDC            = user32.NewProc("GetDC")
+	pReleaseDC        = user32.NewProc("ReleaseDC")
+	pCreateDC         = gdi32.NewProc("CreateCompatibleDC")
+	pDeleteDC         = gdi32.NewProc("DeleteDC")
+	pCreateBitmap     = gdi32.NewProc("CreateCompatibleBitmap")
+	pSelectObject     = gdi32.NewProc("SelectObject")
+	pDeleteObject     = gdi32.NewProc("DeleteObject")
+	pStretchBlt       = gdi32.NewProc("StretchBlt")
+	pGetDIBits        = gdi32.NewProc("GetDIBits")
 	pGetModuleHandle  = kernel32.NewProc("GetModuleHandleW")
 )
 
@@ -287,11 +296,110 @@ func loop() {
 
 // ---------- browser ----------
 
+// Ways to get the picture onto the screen, tried in this order. Some PCs show only black with the first one.
+var displayModes = [][]string{
+	{"--disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection"},
+	{"--disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection", "--disable-direct-composition"},
+	{"--disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection", "--disable-gpu-compositing"},
+	{"--disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection", "--use-angle=d3d11on12"},
+}
+
+func displayModePath() string { return filepath.Join(dataDir(), "display-mode.txt") }
+
+// displayMode is the one being tried now, or else the one that worked last time.
+func displayMode() (n int, trying bool) {
+	if v, err := strconv.Atoi(os.Getenv("PLANETARY_DISPLAY_MODE")); err == nil && v >= 0 && v < len(displayModes) {
+		return v, true
+	}
+	if b, err := os.ReadFile(displayModePath()); err == nil {
+		if v, err := strconv.Atoi(strings.TrimSpace(string(b))); err == nil && v >= 0 && v < len(displayModes) {
+			return v, false
+		}
+	}
+	return 0, false
+}
+
+// brightest looks at what is really on the screen inside r and returns its brightest color value, 0 to 255, or -1 if it can't.
+func brightest(r rect) int {
+	const w, h = 192, 120
+	screen, _, _ := pGetDC.Call(0)
+	if screen == 0 {
+		return -1
+	}
+	defer pReleaseDC.Call(0, screen)
+	mem, _, _ := pCreateDC.Call(screen)
+	defer pDeleteDC.Call(mem)
+	bmp, _, _ := pCreateBitmap.Call(screen, w, h)
+	defer pDeleteObject.Call(bmp)
+	old, _, _ := pSelectObject.Call(mem, bmp)
+	ok, _, _ := pStretchBlt.Call(mem, 0, 0, w, h, screen, uintptr(r.Left), uintptr(r.Top), uintptr(r.Right-r.Left), uintptr(r.Bottom-r.Top), 0x00CC0020)
+	pSelectObject.Call(mem, old)
+	if ok == 0 {
+		return -1
+	}
+	info := struct {
+		Size          uint32
+		W, H          int32
+		Planes, Bits  uint16
+		Compression   uint32
+		ImageSize     uint32
+		XPels, YPels  int32
+		Used, Matters uint32
+	}{Size: 40, W: w, H: -h, Planes: 1, Bits: 32}
+	px := make([]byte, w*h*4)
+	if n, _, _ := pGetDIBits.Call(mem, bmp, 0, h, uintptr(unsafe.Pointer(&px[0])), uintptr(unsafe.Pointer(&info)), 0); n == 0 {
+		return -1
+	}
+	top := 0
+	for i := range px {
+		if i%4 != 3 && int(px[i]) > top {
+			top = int(px[i])
+		}
+	}
+	return top
+}
+
+// checkPicture makes sure something is visible. If the screen stays black it restarts with the next display mode,
+// and once one works it is remembered for next time.
+func checkPicture(r rect, mode int) {
+	best := -1
+	for i := 0; i < 6; i++ {
+		time.Sleep(2 * time.Second)
+		if best = max(best, brightest(r)); best > 40 {
+			logf("picture is showing (brightness %d, display mode %d)", best, mode)
+			_ = os.WriteFile(displayModePath(), []byte(strconv.Itoa(mode)), 0o644)
+			return
+		}
+	}
+	logf("screen still black (brightness %d) with display mode %d", best, mode)
+	if best < 0 || mode+1 >= len(displayModes) {
+		_ = os.Remove(displayModePath())
+		return
+	}
+	exe, err := os.Executable()
+	if err != nil {
+		return
+	}
+	next := exec.Command(exe, "/s")
+	next.Env = append(os.Environ(), "PLANETARY_DISPLAY_MODE="+strconv.Itoa(mode+1))
+	if err := next.Start(); err != nil {
+		logf("restart: %v", err)
+		return
+	}
+	time.Sleep(700 * time.Millisecond) // let the new window cover this one
+	exit()
+}
+
 func browser(hwnd uintptr, profile, power, page string, onMessage func(string)) {
 	v := edge.NewChromium()
 	// Each mode gets its own profile, so the preview and the full-screen run never fight over one.
 	v.DataPath = filepath.Join(dataDir(), "WebView2-"+profile)
-	v.AdditionalBrowserArgs = []string{"--force_" + power + "_gpu", "--disable-features=msSmartScreenProtection"}
+	mode, _ := displayMode()
+	v.AdditionalBrowserArgs = append([]string{}, displayModes[mode]...)
+	if power == "high_performance" { // otherwise Windows picks, which on a laptop is the low-power GPU
+		v.AdditionalBrowserArgs = append(v.AdditionalBrowserArgs, "--force_high_performance_gpu")
+	}
+	v.DataPath += "-" + strconv.Itoa(mode) // browser options are fixed per profile while one is running
 	v.SetErrorCallback(func(err error) {
 		logf("webview (%s): %v", profile, err)
 		if profile == "settings" {
@@ -322,7 +430,8 @@ func fullScreen(dir string) {
 	s := loadSettings()
 	registerClass(appName, false)
 	mons := monitors()
-	logf("full screen on %d monitor(s), mode %s", len(mons), s.Mode)
+	mode, _ := displayMode()
+	logf("full screen on %d monitor(s), %s power, display mode %d", len(mons), s.Mode, mode)
 
 	// Watch the mouse and keyboard directly, whichever window has focus.
 	var start point
@@ -369,7 +478,13 @@ func fullScreen(dir string) {
 	pSetTimer.Call(panes[0].h, 1, 40, 0)
 	for _, p := range panes {
 		if p.primary || s.AllMonitors {
-			browser(p.h, "full-"+s.Mode, gpu(s), pageURL(dir, "saver.html", s.query(false)), nil)
+			browser(p.h, "full-"+s.Mode, gpu(s), pageURL(dir, "saver.html", s.query(false)), func(m string) { logf("page: %.600s", m) })
+		}
+	}
+	for _, m := range mons {
+		if m.primary || len(mons) == 1 {
+			go checkPicture(m.r, mode)
+			break
 		}
 	}
 	loop()
