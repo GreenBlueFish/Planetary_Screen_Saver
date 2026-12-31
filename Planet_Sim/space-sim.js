@@ -937,6 +937,6 @@ class SpaceSim {
   }
   destroy() { this.stop(); this.canvas.removeEventListener('webglcontextlost', this.lost); this.canvas.removeEventListener('webglcontextrestored', this.back); const e = this.r.gl.getExtension('WEBGL_lose_context'); if (e) e.loseContext(); }
 }
-SpaceSim.scenes = Object.keys(SCENES); SpaceSim._test = { lambert, propagate, planMission, helio, Rockets, PLANETS, orbit, ORBITS, startOrbit, advance };
+SpaceSim.scenes = Object.keys(SCENES); SpaceSim._test = { SH, QUAD, lambert, propagate, planMission, helio, Rockets, PLANETS, orbit, ORBITS, startOrbit, advance };
 root.SpaceSim = SpaceSim;
 })(typeof window !== 'undefined' ? window : globalThis);

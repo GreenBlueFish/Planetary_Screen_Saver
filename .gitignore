@@ -1,3 +1,4 @@
 *.scr
 *.exe
 !/download/PlanetarySim.scr
+node_modules
