@@ -3,7 +3,7 @@
  *   const sim = new SpaceSim(canvas, { scene: 'solar', cycle: true });
  *   sim.start();
  *
- * Load earth-map.js before this file for a real map of Earth.
+ * Load earth-map.js and planet-maps.js before this file for real planet maps.
  *
  * Options   scene    'solar' | 'threebody' | 'galaxies' | 'blackhole'
  *           cycle    move to the next scene when one finishes (default true)
@@ -86,11 +86,15 @@ void main(){
   mat3 iv=transpose(mat3(view)); vec3 n=iv*nv, L=normalize(light-center), V=-(iv*d);
   float mu=max(dot(n,V),0.), nl=dot(n,L), day=smoothstep(-.06,.35,nl)*max(nl,.0)+.012;
   vec3 p=loc*n, col, em=vec3(0);
+  vec2 uv=vec2(0); // longitude grows eastward from local +x toward -z; pick the seam-free form
+  { float ua=atan(-p.z,p.x)/6.2831853+.5, ub=fract(ua+.5)-.5; uv=vec2(fwidth(ua)<=fwidth(ub)+1e-4?ua:ub,.5-asin(clamp(p.y,-1.,1.))/3.14159265); }
   if(kind==0){
     float g=fbm(p*9.+vec3(0,time*.05,seed))*.6+fbm(p*28.-time*.04)*.4;
     col=mix(c2,c1,smoothstep(.25,.7,g))*(.55+.75*mu); o=vec4(col*cov,cov);
     float gl=max(1.35-h,0.)/.35; o.rgb+=c2*pow(gl,3.)*.35*(1.-cov);
     gl_FragDepth=cov>.5?.5*((proj.z*(d.z*t)+proj.w)/-(d.z*t))+.5:1.; if(o.a<.01&&h>1.34)discard; return;
+  } else if(mapped>.5&&kind<3){
+    col=pow(texture(day0,uv).rgb,vec3(1.75))*1.12;
   } else if(kind==1){
     float f=fbm(p*3.2+seed), g=fbm(p*11.+seed*2.);
     col=mix(c1,c2,smoothstep(.35,.62,f)); col=mix(col,c3,smoothstep(.52,.72,g)*.55); col*=.7+.6*g;
@@ -108,12 +112,11 @@ void main(){
     vec3 ln=mix(vec3(.09,.19,.06),vec3(.42,.33,.18),smoothstep(.4,.62,g+.25*(.5-abs(p.y))));
     col=mix(vec3(.012,.05,.15),ln,land); col=mix(col,vec3(.85,.9,.95),ice);
     float lights=land*(1.-ice)*smoothstep(.56,.74,ns(p*34.));
-    if(mapped>.5){ // real map: longitude grows eastward from local +x toward -z
-      float ua=atan(-p.z,p.x)/6.2831853+.5, ub=fract(ua+.5)-.5, u=fwidth(ua)<=fwidth(ub)+1e-4?ua:ub, lat=.5-asin(clamp(p.y,-1.,1.))/3.14159265;
-      vec3 m=texture(day0,vec2(u,lat)).rgb; land=1.-smoothstep(.0,.05,m.b-max(m.r,m.g)*1.02); col=pow(m,vec3(1.55))*1.5+vec3(.004,.012,.03);
-      ice=smoothstep(.985,.996,p.y+.012*(g-.5)); col=mix(col,vec3(.85,.9,.95),ice); lights=texture(night0,vec2(u,lat)).r*1.6;
+    if(mapped>.5){
+      vec3 m=texture(day0,uv).rgb; land=1.-smoothstep(.0,.05,m.b-max(m.r,m.g)*1.02); col=pow(m,vec3(1.55))*1.5+vec3(.004,.012,.03);
+      ice=smoothstep(.985,.996,p.y+.012*(g-.5)); col=mix(col,vec3(.85,.9,.95),ice); lights=texture(night0,uv).r*1.6;
     }
-    float sp=pow(max(dot(n,normalize(L+V)),0.),70.)*(1.-land)*(1.-ice);
+    float sp=pow(max(dot(n,normalize(L+V)),0.),240.)*.6*(1.-land)*(1.-ice);
     float cl=smoothstep(.56,.8,fbm(p*vec3(3.2,5.,3.2)+vec3(time*.012,0,seed)+.7*fbm(p*4.)));
     em=vec3(1.,.62,.25)*lights*smoothstep(.08,-.15,nl)*.6*(1.-cl);
     col=mix(col,vec3(.92),cl*.8)+sp*.7*(1.-cl);
@@ -122,7 +125,7 @@ void main(){
     vec3 l=loc*L; float k=-p.y/(abs(l.y)<1e-3?1e-3:l.y);
     if(k>0.){float r=length((p+l*k).xz); day*=1.-.75*smoothstep(1.24,1.5,r)*(1.-smoothstep(2.2,2.28,r))*(1.-.8*smoothstep(.03,.0,abs(r-1.99)));}
   }
-  col=pow(col,vec3(1.35))*day*1.25+em+atmo*pow(1.-mu,3.)*smoothstep(-.2,.6,nl)*1.3;
+  col=(mapped>.5&&kind<3?col:pow(col,vec3(1.35)))*day*1.25+em+atmo*pow(1.-mu,3.)*smoothstep(-.2,.6,nl)*1.3;
   o=vec4(col*cov,cov);
   vec3 lim=normalize(iv*(d*t-c));
   o.rgb+=atmo*exp(-max(h-1.,0.)*22.)*smoothstep(-.25,.7,dot(lim,L))*(1.-cov)*.9*smoothstep(1.35,1.2,h);
@@ -197,13 +200,14 @@ class Renderer {
     for (const k in SH) this.p[k] = this.program(SH[k][0] || QUAD, SH[k][1], k);
     this.empty = gl.createVertexArray();
     this.lineBuf = this.lineVao(); this.rt = null;
-    this.makeStars(); this.loadEarth(root.SPACE_EARTH);
+    this.makeStars(); this.maps = {};
+    const E = root.SPACE_EARTH; this.loadMaps({ ...root.SPACE_PLANETS, ...(E && { earth: E.day, night: E.night }) });
   }
-  loadEarth(map) { // without earth-map.js the Earth falls back to invented continents
-    this.earth = []; if (!map) return; const gl = this.gl;
-    [map.day, map.night].forEach((src, i) => { const im = new Image(); im.onload = () => {
+  loadMaps(list) { // any body without a map falls back to an invented surface
+    const gl = this.gl;
+    for (const name in list) { const im = new Image(); im.onload = () => {
       if (gl.isContextLost()) return; const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im); gl.generateMipmap(gl.TEXTURE_2D);
-      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); this.earth[i] = t; }; im.src = src; });
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); this.maps[name] = t; }; im.src = list[name]; }
   }
   program(vs, fs, name) {
     const gl = this.gl, p = gl.createProgram();
@@ -294,8 +298,8 @@ class Renderer {
     gl.uniform3fv(u.center, b.pos); gl.uniform1f(u.R, b.R); gl.uniform3fv(u.light, light); gl.uniform1i(u.kind, b.kind);
     gl.uniform3fv(u.c1, b.c1); gl.uniform3fv(u.c2, b.c2); gl.uniform3fv(u.c3, b.c3 || b.c1); gl.uniform3fv(u.atmo, b.atmo || [0, 0, 0]);
     gl.uniform1f(u.time, time); gl.uniform1f(u.seed, b.seed || 0); gl.uniform1f(u.ring, b.ring || 0); gl.uniformMatrix3fv(u.loc, false, frame(b.tilt || 0, b.spin || 0));
-    const map = b.kind === 3 && this.earth[0] && this.earth[1]; gl.uniform1f(u.mapped, map ? 1 : 0); gl.uniform1i(u.day0, 0); gl.uniform1i(u.night0, 1);
-    [0, 1].forEach(i => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, map ? this.earth[i] : null); }); gl.activeTexture(gl.TEXTURE0);
+    const M = this.maps, map = b.map && M[b.map] && (b.kind !== 3 || M.night); gl.uniform1f(u.mapped, map ? 1 : 0); gl.uniform1i(u.day0, 0); gl.uniform1i(u.night0, 1);
+    [0, 1].forEach(i => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, map ? [M[b.map], M.night || null][i] : null); }); gl.activeTexture(gl.TEXTURE0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   drawRing(cam, b, light) {
@@ -335,14 +339,14 @@ function camera(target, yaw, pitch, dist, aspect, fovy = 42) {
 /* ---------- scene: solar system ---------- */
 // JPL mean elements at J2000: a (au), e, i, L, long. of perihelion, node (deg), dL (deg per century)
 const PLANETS = [
-  { name: 'Mercury', el: [.38709927, .20563593, 7.00497902, 252.2503235, 77.45779628, 48.33076593, 149472.67411175], R: .34, kind: 1, c1: [.36, .32, .29], c2: [.55, .50, .45], c3: [.2, .18, .17], seed: 3, tilt: 0, line: [.62, .56, .5] },
+  { name: 'Mercury', map: 'mercury', el: [.38709927, .20563593, 7.00497902, 252.2503235, 77.45779628, 48.33076593, 149472.67411175], R: .34, kind: 1, c1: [.36, .32, .29], c2: [.55, .50, .45], c3: [.2, .18, .17], seed: 3, tilt: 0, line: [.62, .56, .5] },
   { name: 'Venus', el: [.72333566, .00677672, 3.39467605, 181.9790995, 131.60246718, 76.67984255, 58517.81538729], R: .56, kind: 2, c1: [.86, .72, .46], c2: [.93, .82, .6], c3: [.8, .62, .36], atmo: [.5, .38, .16], seed: 11, tilt: .05, line: [.95, .75, .42] },
-  { name: 'Earth', el: [1.00000261, .01671123, 0, 100.46457166, 102.93768193, 0, 35999.37244981], R: .6, kind: 3, c1: [0, 0, 0], c2: [0, 0, 0], atmo: [.18, .42, 1], seed: 5.3, tilt: .41, line: [.3, .6, 1] },
-  { name: 'Mars', el: [1.52371034, .0933941, 1.84969142, -4.55343205, -23.94362959, 49.55953891, 19140.30268499], R: .44, kind: 1, ring: -1, c1: [.62, .27, .12], c2: [.78, .42, .22], c3: [.3, .13, .08], atmo: [.32, .14, .07], seed: 8, tilt: .44, line: [1, .42, .22] },
-  { name: 'Jupiter', el: [5.202887, .04838624, 1.30439695, 34.39644051, 14.72847983, 100.47390909, 3034.74612775], R: 1.75, kind: 2, ring: -1, c1: [.86, .78, .66], c2: [.62, .42, .27], c3: [.93, .88, .8], atmo: [.16, .11, .07], seed: 2, tilt: .055, line: [.9, .66, .45] },
-  { name: 'Saturn', el: [9.53667594, .05386179, 2.48599187, 49.95424423, 92.59887831, 113.66242448, 1222.49362201], R: 1.4, kind: 2, ring: 1, c1: [.86, .74, .5], c2: [.74, .6, .38], c3: [.92, .83, .62], atmo: [.13, .1, .05], seed: 21, tilt: .466, line: [.95, .8, .5] },
-  { name: 'Uranus', el: [19.18916464, .04725744, .77263783, 313.23810451, 170.9542763, 74.01692503, 428.48202785], R: .95, kind: 2, c1: [.52, .8, .84], c2: [.56, .83, .86], c3: [.6, .86, .88], atmo: [.12, .3, .34], seed: 31, tilt: 1.7, line: [.45, .85, .9] },
-  { name: 'Neptune', el: [30.06992276, .00859048, 1.77004347, -55.12002969, 44.96476227, 131.78422574, 218.45945325], R: .93, kind: 2, c1: [.16, .32, .78], c2: [.2, .4, .86], c3: [.36, .56, .95], atmo: [.08, .2, .6], seed: 41, tilt: .49, line: [.26, .42, 1] }
+  { name: 'Earth', map: 'earth', el: [1.00000261, .01671123, 0, 100.46457166, 102.93768193, 0, 35999.37244981], R: .6, kind: 3, c1: [0, 0, 0], c2: [0, 0, 0], atmo: [.18, .42, 1], seed: 5.3, tilt: .41, line: [.3, .6, 1] },
+  { name: 'Mars', map: 'mars', el: [1.52371034, .0933941, 1.84969142, -4.55343205, -23.94362959, 49.55953891, 19140.30268499], R: .44, kind: 1, ring: -1, c1: [.62, .27, .12], c2: [.78, .42, .22], c3: [.3, .13, .08], atmo: [.32, .14, .07], seed: 8, tilt: .44, line: [1, .42, .22] },
+  { name: 'Jupiter', map: 'jupiter', el: [5.202887, .04838624, 1.30439695, 34.39644051, 14.72847983, 100.47390909, 3034.74612775], R: 1.75, kind: 2, ring: -1, c1: [.86, .78, .66], c2: [.62, .42, .27], c3: [.93, .88, .8], atmo: [.16, .11, .07], seed: 2, tilt: .055, line: [.9, .66, .45] },
+  { name: 'Saturn', map: 'saturn', el: [9.53667594, .05386179, 2.48599187, 49.95424423, 92.59887831, 113.66242448, 1222.49362201], R: 1.4, kind: 2, ring: 1, c1: [.86, .74, .5], c2: [.74, .6, .38], c3: [.92, .83, .62], atmo: [.13, .1, .05], seed: 21, tilt: .466, line: [.95, .8, .5] },
+  { name: 'Uranus', map: 'uranus', el: [19.18916464, .04725744, .77263783, 313.23810451, 170.9542763, 74.01692503, 428.48202785], R: .95, kind: 2, c1: [.52, .8, .84], c2: [.56, .83, .86], c3: [.6, .86, .88], atmo: [.12, .3, .34], seed: 31, tilt: 1.7, line: [.45, .85, .9] },
+  { name: 'Neptune', map: 'neptune', el: [30.06992276, .00859048, 1.77004347, -55.12002969, 44.96476227, 131.78422574, 218.45945325], R: .93, kind: 2, c1: [.16, .32, .78], c2: [.2, .4, .86], c3: [.36, .56, .95], atmo: [.08, .2, .6], seed: 41, tilt: .49, line: [.26, .42, 1] }
 ];
 const MOONS = [['Earth', 1.5, .15, 27.3, [.5, .5, .5]], ['Jupiter', 2.7, .13, 1.77, [.85, .75, .35]], ['Jupiter', 3.5, .11, 3.55, [.8, .76, .7]], ['Jupiter', 4.5, .17, 7.15, [.55, .5, .44]], ['Jupiter', 5.9, .15, 16.7, [.4, .36, .33]], ['Saturn', 4.6, .17, 15.9, [.85, .6, .28]]];
 const SCALE = 10; // drawn distance = 10 * sqrt(au), so the inner planets are not lost next to Neptune
@@ -355,13 +359,132 @@ function onOrbit(o, E, out) {
   const x = o.a * (Math.cos(E) - o.e), y = o.b * Math.sin(E), m = o.m, X = m[0] * x + m[1] * y, Y = m[2] * x + m[3] * y, Z = m[4] * x + m[5] * y;
   const k = SCALE / Math.sqrt(Math.sqrt(X * X + Y * Y + Z * Z)); out[0] = X * k; out[1] = Z * k; out[2] = -Y * k; return out;
 }
+/* ---------- rockets ---------- */
+// Flights between planets are real Kepler arcs: Lambert's problem is solved between the planets' actual positions
+// for the launch and arrival dates. Slingshots chain two arcs whose speeds relative to the flyby planet match.
+// Earth-Moon hops are drawn by eye, because the Moon is drawn far closer than it really is.
+const MU = 2.959122083e-4, KMS = 1731.4568; // Sun's gravity in au^3/day^2, and au/day in km/s
+const FLYBY = { Venus: [324859, 6350], Mars: [42828, 3700], Jupiter: [126686534, 200000], Saturn: [37931187, 130000] }; // km^3/s^2, closest safe pass in km
+const SITES = [[28.5, -80.6], [28.5, -80.6], [45.9, 63.3], [5.2, -52.8], [41, 100.3], [13.7, 80.2], [30.4, 131], [34.7, -120.6], [19.6, 110.9]]; // Florida, Baikonur, Kourou, Jiuquan, Sriharikota, Tanegashima, Vandenberg, Wenchang
+const V = { sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add: (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len: a => Math.hypot(a[0], a[1], a[2]), cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit: a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; } };
+const stC = z => z > 1e-4 ? (1 - Math.cos(Math.sqrt(z))) / z : z < -1e-4 ? (Math.cosh(Math.sqrt(-z)) - 1) / -z : .5 - z / 24;
+const stS = z => { if (z > 1e-4) { const s = Math.sqrt(z); return (s - Math.sin(s)) / (s * s * s); } if (z < -1e-4) { const s = Math.sqrt(-z); return (Math.sinh(s) - s) / (s * s * s); } return 1 / 6 - z / 120; };
+function lambert(r1, r2, T) { // velocities at both ends of the prograde arc from r1 to r2 in T days
+  const a = V.len(r1), b = V.len(r2), c = V.cross(r1, r2); let th = Math.acos(clamp(V.dot(r1, r2) / (a * b), -1, 1)); if (c[2] < 0) th = TAU - th;
+  const A = Math.sin(th) * Math.sqrt(a * b / (1 - Math.cos(th))); if (!(Math.abs(A) > 1e-6)) return null;
+  const Y = z => a + b + A * (z * stS(z) - 1) / Math.sqrt(stC(z)); let lo = -40, hi = 39.4, y = 0;
+  for (let i = 0; i < 46; i++) { const z = (lo + hi) / 2; y = Y(z); const t = y > 0 ? (Math.pow(y / stC(z), 1.5) * stS(z) + A * Math.sqrt(y)) / Math.sqrt(MU) : -1; if (t < T) lo = z; else hi = z; }
+  if (!(y > 0) || hi > 39.39) return null; const f = 1 - y / a, g = A * Math.sqrt(y / MU), gd = 1 - y / b;
+  return [r2.map((x, i) => (x - f * r1[i]) / g), r2.map((x, i) => (gd * x - r1[i]) / g)];
+}
+function propagate(r0, v0, t) { // position after t days on a Kepler orbit
+  const r = V.len(r0), vr = V.dot(r0, v0) / r, al = 2 / r - V.dot(v0, v0) / MU, q = Math.sqrt(MU); let x = q * Math.abs(al) * t;
+  for (let i = 0; i < 40; i++) { const z = al * x * x, C = stC(z), S = stS(z), F = r * vr / q * x * x * C + (1 - al * r) * x * x * x * S + r * x - q * t, D = r * vr / q * x * (1 - z * S) + (1 - al * r) * x * x * C + r, d = F / D; x -= d; if (Math.abs(d) < 1e-8) break; }
+  const z = al * x * x, f = 1 - x * x / r * stC(z), g = t - x * x * x * stS(z) / q; return [f * r0[0] + g * v0[0], f * r0[1] + g * v0[1], f * r0[2] + g * v0[2]];
+}
+function helio(p, jd) { // planet position in au, ecliptic frame
+  const el = p.el, o = p.o, E = solveKepler((el[3] + el[6] * (jd - 2451545) / 36525 - el[4]) * RAD, el[1]), x = o.a * (Math.cos(E) - o.e), y = o.b * Math.sin(E), m = o.m; return [m[0] * x + m[1] * y, m[2] * x + m[3] * y, m[4] * x + m[5] * y];
+}
+const helioV = (p, jd) => V.sub(helio(p, jd + .5), helio(p, jd - .5));
+const toDraw = a => { const k = SCALE / Math.sqrt(V.len(a)); return [a[0] * k, a[2] * k, -a[1] * k]; };
+function planMission(ps, t0, limit) { // ps: 2 planets for a direct flight, 3 for a slingshot past the middle one
+  const [A, B, C] = ps, dv = (v, p, t) => V.len(V.sub(v, helioV(p, t))) * KMS, span = (a, b) => { const x = (a.el[0] + b.el[0]) / 2, h = Math.PI * Math.sqrt(x * x * x / MU); return [h * .42, h * 1.5]; };
+  const r0 = helio(A, t0), leg = (p, ta, q, tb) => { const w = lambert(helio(p, ta), helio(q, tb), tb - ta); return w && { r: helio(p, ta), v: w[0], ta, tb, end: w[1] }; }, N = C ? 16 : 34; let best = null;
+  const [a0, a1] = span(A, B);
+  for (let i = 0; i <= N; i++) {
+    const t1 = t0 + mix(a0, a1, i / N), l1 = leg(A, t0, B, t1); if (!l1) continue; const go = dv(l1.v, A, t0);
+    if (!C) { const cost = go + .4 * dv(l1.end, B, t1); if (go < limit && (!best || cost < best.cost)) best = { cost, legs: [l1] }; continue; }
+    if (go > limit) continue; const vb = helioV(B, t1), vin = V.sub(l1.end, vb), si = V.len(vin) * KMS, [b0, b1] = span(B, C);
+    const test = t2 => { const l2 = leg(B, t1, C, t2); if (!l2) return null; const vout = V.sub(l2.v, vb), so = V.len(vout) * KMS, turn = Math.acos(clamp(V.dot(vin, vout) / (V.len(vin) * V.len(vout)), -1, 1)), [mu, rp] = FLYBY[B.name], most = 2 * Math.asin(1 / (1 + rp * si * si / mu)); return { gap: so - si, turn, most, l2 }; };
+    let last = null; for (let j = 0; j <= N; j++) { // find where the speeds in and out match, then close in on it
+      const t2 = t1 + mix(b0, b1, j / N), k = test(t2); if (k && last && k.gap * last.gap < 0) {
+        let lo = last.t2, hi = t2, m = null; for (let n = 0; n < 14; n++) { const mid = (lo + hi) / 2; m = test(mid); if (!m) break; if (m.gap * last.gap > 0) lo = mid; else hi = mid; }
+        if (m && Math.abs(m.gap) < .1 && m.turn < m.most && m.turn > .12) { const cost = go + .1 * dv(m.l2.end, C, m.l2.tb); if (!best || cost < best.cost) best = { cost, legs: [l1, m.l2] }; } }
+      last = k && { ...k, t2 }; }
+  }
+  return best;
+}
+class Rockets {
+  constructor(S) {
+    this.S = S; this.list = []; this.wait = 1.2; this.news = ''; this.newsT = 0; this.max = 16; this.clock = 0; this.counts = { Earth: 0, Moon: 0, Mars: 0 };
+    this.P = Object.fromEntries(S.planets.map(p => [p.name, p])); this.P.Moon = S.moons[0];
+    this.L = new Lines(this.max * 1450); this.H = new Lines(this.max * 8); this.cloud = S.r.cloud(this.max * 2, new Float32Array(this.max * 10));
+    // some slingshots already on their way when the scene opens
+    const jd = S.jd; let n = 0; for (const names of [['Earth', 'Jupiter', 'Saturn'], ['Earth', 'Venus', 'Mars'], ['Earth', 'Jupiter', 'Uranus'], ['Earth', 'Jupiter', 'Neptune']]) for (let back = 60; back < 900 && n < 3; back += 45) { const m = planMission(names.map(k => this.P[k]), jd - back, 10.5); if (m && m.legs[1].tb > jd + 200) { this.fly(names, m, jd - back, true); n++; break; } }
+  }
+  fly(names, m, t0, old) {
+    const legs = m.legs, P = this.P, k = { names, legs, t0, t1: legs[legs.length - 1].tb, age: old ? 99 : 0, land: 0, path: [], from: P[names[0]], to: P[names[names.length - 1]] };
+    if (legs[1]) { // the ship passes on the outside of the bend, so the planet pulls its path round
+      const w = V.unit(V.sub(legs[1].v, legs[0].end)); k.by = P[names[1]]; k.side = V.unit([-w[0], -w[2], w[1]]); }
+    this.dress(k); for (const [i, l] of legs.entries()) { const n = clamp(Math.round((l.tb - l.ta) / 4), 110, 480); for (let j = i ? 1 : 0; j <= n; j++) { const t = mix(l.ta, l.tb, .5 - .5 * Math.cos(Math.PI * j / n)); k.path.push([t, ...this.arc(k, t)]); } }
+    this.list.push(k); return k;
+  }
+  dress(k) { // launch direction and orbit plane, starting from a real launch site when leaving Earth
+    const b = k.from, [la, lo] = b === this.P.Earth ? SITES[Math.floor(rnd(SITES.length))] : [rnd(-35, 35), rnd(-180, 180)], a = la * RAD, o = lo * RAD, l = [Math.cos(a) * Math.cos(o), Math.sin(a), -Math.cos(a) * Math.sin(o)], m = frame(b.tilt || 0, b.spin || 0), T = (x, y, z) => [m[0] * x + m[1] * y + m[2] * z, m[3] * x + m[4] * y + m[5] * z, m[6] * x + m[7] * y + m[8] * z];
+    k.u = T(...l); k.e = V.unit(V.cross(T(0, 1, 0), k.u)); const x = rnd(TAU), t = k.to.tilt || 0; k.lu = [Math.cos(x), 0, -Math.sin(x)]; k.lu = V.unit([k.lu[0] * Math.cos(t), k.lu[0] * Math.sin(t), k.lu[2]]); k.le = V.unit(V.cross([-Math.sin(t), Math.cos(t), 0], k.lu)); k.hist = [];
+  }
+  arc(k, t) { // interplanetary position at day t, bent round the flyby planet
+    const l = k.legs[1] && t > k.legs[1].ta ? k.legs[1] : k.legs[0], p = toDraw(propagate(l.r, l.v, t - l.ta)); if (!k.by) return p;
+    const c = toDraw(helio(k.by, t)), d = V.len(V.sub(p, c)), R = k.by.R; return V.add(p, k.side, 1.75 * R * Math.exp(-((d / (3.2 * R)) ** 2)));
+  }
+  lift(k, a) { const h = 1 + .42 * ease(clamp(a / 4.5, 0, 1)), w = .75 * Math.max(0, a - .7 + .7 * Math.exp(-a / .7)), c = Math.cos(w) * h * k.from.R, s = Math.sin(w) * h * k.from.R; return [0, 1, 2].map(i => k.u[i] * c + k.e[i] * s); }
+  drop(k, left) { const h = 1 + .42 * ease(clamp(left / 4.5, 0, 1)), w = -.75 * Math.max(0, left - .7 + .7 * Math.exp(-left / .7)), c = Math.cos(w) * h * k.to.R, s = Math.sin(w) * h * k.to.R; return [0, 1, 2].map(i => k.lu[i] * c + k.le[i] * s); }
+  launch(near) {
+    const P = this.P, jd = this.S.jd, x = Math.random(), from = x < .9 ? 'Earth' : x < .98 ? 'Moon' : 'Mars'; let done = null;
+    const go = (names, lim) => { const at = names[0] === 'Moon' ? ['Earth', ...names.slice(1)] : names, m = planMission(at.map(n => P[n]), jd, lim); if (m) { const k = this.fly(at, m, jd); if (names[0] === 'Moon') { k.from = P.Moon; k.names = names; this.dress(k); } done = k; } return m; };
+    const busy = names => names.length > 2 && (this.list.filter(k => k.by).length > 4 || this.list.some(k => k.by && k.names.join() === names.join() && jd - k.t0 < 250));
+    if (from === 'Mars') { if (!go(['Mars', 'Earth'], 9)) go(['Mars', 'Earth'], 60); }
+    else if (from === 'Moon') { if (Math.random() < .5) go(['Moon', 'Mars'], 8); }
+    else if (Math.random() < (near ? .3 : .8)) for (const r of [['Venus', 'Mars'], ['Jupiter', 'Saturn'], ['Mars'], ['Jupiter', 'Uranus'], ['Jupiter', 'Neptune'], ['Mars']].sort(() => Math.random() - .5)) if (!busy(['Earth', ...r]) && go(['Earth', ...r], r.length > 1 ? 10.5 : 7)) break;
+    if (!done && from !== 'Mars') { const a = P[from], b = from === 'Moon' ? P.Earth : P.Moon, loop = from === 'Earth' && Math.random() < .3; done = { names: loop ? ['Earth', 'Moon', 'Earth'] : [from, from === 'Moon' ? 'Earth' : 'Moon'], hop: true, loop, from: a, to: loop ? a : b, mid: b, age: 0, land: 0, T: loop ? 21 : 15, bend: rnd(.12, .3) * (Math.random() < .5 ? -1 : 1) }; this.dress(done); this.list.push(done); }
+    if (done) { this.counts[from]++; const n = done.names, mid = n.length > 2; this.news = 'rocket from ' + (n[0] === 'Moon' ? 'the Moon' : n[0]) + (done.loop ? ' looping round the Moon' : ' to ' + (n[n.length - 1] === 'Moon' ? 'the Moon' : n[n.length - 1]) + (mid ? ', slingshot past ' + n[1] : '')); this.newsT = 6; }
+  }
+  clear(p, b, k) { const d = V.sub(p, b.pos), l = V.len(d), m = b.R * k; return l < m ? V.add(b.pos, d, m / (l || 1)) : p; }
+  hop(k) { // Earth-Moon flights, in seconds of screen time
+    const a = k.age, A = k.from.pos, B = k.to.pos, up = V.add(A, this.lift(k, Math.min(a, 5) + 1.2 * (1 - Math.exp(-Math.max(0, a - 5) / 1.2)))), left = k.T - a, dn = V.add(B, this.drop(k, Math.min(left, 5) + 1.2 * (1 - Math.exp(-Math.max(0, left - 5) / 1.2)))); let p;
+    if (k.loop) { // free-return figure eight: swing behind the Moon and fall home
+      const M = k.mid.pos, d = V.sub(M, A), l = V.len(d), f = V.unit(d), g = V.unit(V.cross([0, 1, 0], f)), s = ease(clamp((a - 4) / (k.T - 8), 0, 1)), q = s * TAU, far = l + k.mid.R * 2, x = far * (1 - Math.cos(q)) / 2, y = -Math.sin(2 * q) * .3 * l * .55 * Math.sign(k.bend) * Math.sqrt(Math.sin(q / 2) ** 2 + .02), w = 1 - ease(clamp((a - 4) / 5, 0, 1)), z = 1 - ease(clamp((left - 4) / 5, 0, 1));
+      p = [0, 1, 2].map(i => A[i] + (f[i] * x + g[i] * y) * (1 - Math.max(w, z)) + (up[i] - A[i]) * w + (dn[i] - A[i]) * z); if (a > 4) p = this.clear(p, k.mid, 1.45);
+    } else { const s = ease(clamp((a - 3.5) / (k.T - 7), 0, 1)), d = V.sub(B, A), g = V.unit(V.cross([0, 1, 0], d)), y = Math.sin(s * Math.PI) ** 2 * k.bend * V.len(d); p = [0, 1, 2].map(i => mix(up[i], dn[i], s) + g[i] * y); }
+    if (a > 4) p = this.clear(p, k.from, 1.25); if (left > 4) p = this.clear(p, k.to, 1.25); return p;
+  }
+  step(dt, shot) {
+    const jd = this.S.jd, near = shot.on === 'Earth'; this.clock += dt; this.newsT -= dt; if (this.newsT < 0) this.news = '';
+    this.wait -= dt; if (this.wait < 0) { this.wait = near ? rnd(2.2, 4) : rnd(3.5, 7); if (this.list.length < this.max) this.launch(near); }
+    for (const k of this.list) {
+      k.age += dt; let p; const ref = k.hop ? this.P.Earth.pos : [0, 0, 0];
+      if (k.hop) { const w = V.sub(this.hop(k), ref); k.ease = k.ease && k.age > .6 ? V.add(k.ease, V.sub(w, k.ease), 1 - Math.exp(-dt * 5)) : w; p = V.add(ref, k.ease); if (k.age > k.T) k.land += dt; }
+      else {
+        const t = Math.min(jd, k.t1), c = this.arc(k, t); if (jd >= k.t1) k.land += dt;
+        const A = k.from, B = k.to, base = k.from === this.P.Moon ? this.P.Earth.pos : A.pos, wa = 1 - ease(clamp((V.len(V.sub(c, base)) - .1 * A.R) / (4.5 * A.R + 1), 0, 1)), wb = jd >= k.t1 ? 1 : 1 - ease(clamp(V.len(V.sub(c, B.pos)) / (4.5 * B.R + .5), 0, 1)), la = this.lift(k, k.age), lb = this.drop(k, Math.max(0, 5 - k.land));
+        p = c.map((x, i) => jd >= k.t1 ? B.pos[i] + lb[i] : x + wa * (la[i] + A.pos[i] - base[i]) + wb * lb[i]); if (k.age > 4.5) p = this.clear(p, A, 1.25); if (!k.land) p = this.clear(p, B, 1.25); if (k.by) p = this.clear(p, k.by, 1.25);
+      }
+      const h = k.hist, q = V.sub(p, ref), e = h[h.length - 1]; if (!e || V.len(V.sub(q, e)) > .012) { if (e) k.dir = V.unit(V.sub(q, e)); h.push(q); if (h.length > (k.hop ? 420 : 160)) h.shift(); } k.pos = p;
+    }
+    this.list = this.list.filter(k => k.land < (k.hop ? 4 : 9));
+  }
+  draw(cam) {
+    const L = this.L, H = this.H, C = this.cloud, jd = this.S.jd; L.clear(); H.clear(); C.look.fill(0); C.pos.fill(0);
+    this.list.forEach((k, n) => {
+      const fade = 1 - clamp((k.land - (k.hop ? 1.5 : 5)) / (k.hop ? 2.5 : 4), 0, 1), ref = k.hop ? this.P.Earth.pos : [0, 0, 0], c = k.by ? [1, .5, .95] : k.names[0] === 'Mars' ? [1, .5, .3] : k.names[0] === 'Moon' ? [.8, .85, 1] : [1, .78, .4];
+      if (k.path) { const F = k.from.R * 2.5; // flown part bright, planned part faint and dashed
+        const st = k.path[0]; let run = 0, was = st; for (const q of k.path) { const [t, x, y, z] = q; run += Math.hypot(x - was[1], y - was[2], z - was[3]); was = q; const gap = run % 1.2 > .6; const near = clamp(Math.hypot(x - st[1], y - st[2], z - st[3]) / F - .4, 0, 1), done = t <= jd; if (!done && gap) L.cut(); else L.add(x, y, z, c[0], c[1], c[2], near * fade * (done ? .5 : .2)); } L.cut(); }
+      const h = k.hist; h.forEach((q, i) => { const u = (i + 1) / h.length; L.add(q[0] + ref[0], q[1] + ref[1], q[2] + ref[2], c[0], c[1], c[2], .85 * u * u * fade); }); L.cut();
+      if (k.land > 0 && k.hop || k.land > 5) return; const p = k.pos, d = k.dir || k.u, far = V.len(V.sub(cam.eye, p)), z = Math.max(.03, far * .0045), burn = k.age < 5 ? 1 : (k.hop ? k.T - k.age < 3.5 : k.land > 0) ? .8 : .22, fl = burn * (.8 + .2 * Math.sin(this.clock * 40 + n));
+      H.add(p[0] - d[0] * z, p[1] - d[1] * z, p[2] - d[2] * z, .75, .8, .9, 1.1); H.add(p[0] + d[0] * z, p[1] + d[1] * z, p[2] + d[2] * z, 1, 1, 1, 1.6); H.cut();
+      const f = V.add(p, d, -z * 1.6); C.pos.set(f, n * 6); C.look.set([z * (2.2 + 3.2 * fl), 1, .55, .18, 2.2 * fl], n * 10); C.pos.set(p, n * 6 + 3); C.look.set([z * 2.4, .85, .92, 1, .8], n * 10 + 5);
+    });
+    const r = this.S.r; r.drawLines(cam, L, 1.7); r.drawCloud(cam, C, true); r.drawLines(cam, H, 3.4);
+  }
+  dispose() { this.S.r.freeCloud(this.cloud); }
+}
 class Solar {
   constructor(r) {
     this.r = r; this.title = 'Solar system'; this.bloom = .16;
     this.jd = Date.now() / 864e5 + 2440587.5; this.moonT = 0; this.L = new Lines(9 * 420 + 60);
     this.sun = { pos: [0, 0, 0], R: 2.3, kind: 0, c1: [3.6, 2.5, 1.2], c2: [2.6, 1.15, .28] };
     this.planets = PLANETS.map(p => ({ ...p, pos: [0, 0, 0], spin: rnd(TAU), o: orbit(p.el) }));
-    this.moons = MOONS.map(m => ({ host: this.planets.find(p => p.name === m[0]), d: m[1], R: m[2], n: TAU / m[3], ph: rnd(TAU), pos: [0, 0, 0], kind: 1, c1: m[4], c2: m[4].map(x => x * .7), seed: m[1] * 9 }));
+    this.moons = MOONS.map(m => ({ host: this.planets.find(p => p.name === m[0]), d: m[1], R: m[2], n: TAU / m[3], ph: rnd(TAU), map: m[0] === 'Earth' && 'moon', pos: [0, 0, 0], kind: 1, c1: m[4], c2: m[4].map(x => x * .7), seed: m[1] * 9 }));
     // asteroid belt and Kuiper belt, each particle on its own Kepler-speed circle
     const n = this.nb = 5200, look = new Float32Array(n * 5); this.belt = new Float32Array(n * 4);
     for (let i = 0; i < n; i++) {
@@ -376,15 +499,16 @@ class Solar {
     this.tail = r.cloud(q, tl);
     this.shots = [
       { dist: 62, pitch: .5, yaw: .4, rate: .02, days: 9, secs: 24 },
+      { on: 'Earth', dist: 5.2, pitch: .3, off: .6, rate: .03, days: .15, secs: 28 },
       { on: 'Saturn', dist: 9.5, pitch: .3, off: .75, rate: .02, days: .5, secs: 20 },
       { dist: 30, pitch: .24, yaw: 2.4, rate: .03, days: 4, secs: 20 },
       { on: 'Jupiter', dist: 9, pitch: .1, off: -.8, rate: .022, days: .4, secs: 20 },
-      { dist: 125, pitch: .85, yaw: 4, rate: .02, days: 45, secs: 22 },
-      { on: 'Earth', dist: 3.6, pitch: .16, off: .75, rate: .02, days: .12, secs: 20 },
+      { dist: 118, pitch: .85, yaw: 4, rate: .02, days: 50, secs: 26 },
+      { on: 'Earth', dist: 3.4, pitch: .16, off: .75, rate: .02, days: .15, secs: 20 },
       { on: 'Mars', dist: 3, pitch: .12, off: -.8, rate: .025, days: .2, secs: 16 },
       { on: 'Neptune', dist: 5.5, pitch: .1, off: .9, rate: .02, days: 2, secs: 16 }
     ];
-    this.duration = this.shots.reduce((a, s) => a + s.secs, 0); this.i = 0; this.st = 0; this.place();
+    this.duration = this.shots.reduce((a, s) => a + s.secs, 0); this.i = 0; this.st = 0; this.place(); this.rockets = new Rockets(this);
   }
   place() {
     const T = (this.jd - 2451545) / 36525, L = this.L; L.clear(); const v = [0, 0, 0];
@@ -392,7 +516,7 @@ class Solar {
       const el = p.el; p.E = solveKepler((el[3] + el[6] * T - el[4]) * RAD, el[1]); onOrbit(p.o, p.E, p.pos);
       for (let k = 0; k < 400; k++) { const u = Math.pow(k / 399, 1.5); onOrbit(p.o, p.E - u * TAU, v); const a = .055 + .62 * Math.pow(1 - u, 4); L.add(v[0], v[1], v[2], p.line[0], p.line[1], p.line[2], a); } L.cut();
     }
-    for (const m of this.moons) { const a = m.ph + m.n * this.moonT, c = Math.cos(a) * m.d, s = Math.sin(a) * m.d, h = m.host, t = h.name === 'Earth' ? .09 : h.tilt; m.pos[0] = h.pos[0] + c * Math.cos(t); m.pos[1] = h.pos[1] + c * Math.sin(t); m.pos[2] = h.pos[2] - s; }
+    for (const m of this.moons) { const a = m.ph + m.n * this.moonT, c = Math.cos(a) * m.d, s = Math.sin(a) * m.d, h = m.host, t = h.name === 'Earth' ? .09 : h.tilt; m.spin = a + Math.PI; m.pos[0] = h.pos[0] + c * Math.cos(t); m.pos[1] = h.pos[1] + c * Math.sin(t); m.pos[2] = h.pos[2] - s; }
     const E = solveKepler(TAU * (this.jd - 2460239.5) / 1204, this.comet.e); onOrbit(this.comet, E, this.cpos); onOrbit(this.comet, E - .02, this.cprev);
     for (let k = 0; k < 400; k++) { onOrbit(this.comet, E - k / 399 * TAU, v); L.add(v[0], v[1], v[2], .5, .9, .85, .03 + .12 * Math.pow(1 - k / 399, 3)); } L.cut();
   }
@@ -406,8 +530,8 @@ class Solar {
     if (this.st > s.secs) { this.st = 0; this.i = (this.i + 1) % S.length; s = S[this.i]; }
     const prev = S[(this.i + S.length - 1) % S.length], first = time < S[0].secs && this.i === 0, k = first ? 1 : ease(clamp(this.st / 7, 0, 1));
     this.jd += dt * mix(prev.days, s.days, k); this.moonT += dt * .35;
-    for (const p of this.planets) p.spin += dt * (p.kind === 2 ? .12 : .07);
-    this.place();
+    for (const p of this.planets) p.spin += dt * (p.name === 'Venus' ? -.02 : p.kind === 2 ? .12 : .07);
+    this.place(); this.rockets.step(dt, s, mix(prev.days, s.days, k));
     const a = this.shot(prev, prev.secs + this.st, {}), b = this.shot(s, this.st, {});
     this.cam = { t: a.t.map((x, i) => mix(x, b.t[i], k)), y: a.y + wrap(b.y - a.y) * k, p: mix(a.p, b.p, k), d: Math.exp(mix(Math.log(a.d), Math.log(b.d), k)) };
     const day = this.jd - 2451545, c = this.cloud.pos, B = this.belt;
@@ -421,14 +545,14 @@ class Solar {
     }
     P[0] = h[0]; P[1] = h[1]; P[2] = h[2];
   }
-  detail() { const s = this.shots[this.i], d = new Date((this.jd - 2440587.5) * 864e5).toISOString().slice(0, 10); return (s.on ? s.on + ', ' : '') + d; }
+  detail() { const s = this.shots[this.i], d = new Date((this.jd - 2440587.5) * 864e5).toISOString().slice(0, 10); return (s.on ? s.on + ', ' : '') + d + (this.rockets.news ? ' · ' + this.rockets.news : ''); }
   draw(cam, time) {
     const r = this.r, l = [0, 0, 0]; r.drawCloud(cam, r.stars, false, true); r.drawBody(cam, this.sun, l, time);
     for (const p of this.planets) r.drawBody(cam, p, l, time); for (const m of this.moons) r.drawBody(cam, m, l, time);
     r.drawLines(cam, this.L, 1.5); r.drawCloud(cam, this.cloud); r.drawCloud(cam, this.tail, true);
-    r.drawRing(cam, this.planets[5], l);
+    r.drawRing(cam, this.planets[5], l); this.rockets.draw(cam);
   }
-  dispose() { this.r.freeCloud(this.cloud); this.r.freeCloud(this.tail); }
+  dispose() { this.r.freeCloud(this.cloud); this.r.freeCloud(this.tail); this.rockets.dispose(); }
 }
 
 /* ---------- scene: three-body problem ---------- */
@@ -581,6 +705,6 @@ class SpaceSim {
   }
   destroy() { this.stop(); this.canvas.removeEventListener('webglcontextlost', this.lost); this.canvas.removeEventListener('webglcontextrestored', this.back); const e = this.r.gl.getExtension('WEBGL_lose_context'); if (e) e.loseContext(); }
 }
-SpaceSim.scenes = Object.keys(SCENES); SpaceSim._test = { ORBITS, startOrbit, advance };
+SpaceSim.scenes = Object.keys(SCENES); SpaceSim._test = { lambert, propagate, planMission, helio, Rockets, PLANETS, orbit, ORBITS, startOrbit, advance };
 root.SpaceSim = SpaceSim;
 })(typeof window !== 'undefined' ? window : globalThis);
