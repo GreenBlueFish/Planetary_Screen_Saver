@@ -368,7 +368,6 @@ function onOrbit(o, E, out) {
 // Earth-Moon hops are drawn by eye, because the Moon is drawn far closer than it really is.
 const MU = 2.959122083e-4, KMS = 1731.4568; // Sun's gravity in au^3/day^2, and au/day in km/s
 const FLYBY = { Venus: [324859, 6350], Mars: [42828, 3700], Jupiter: [126686534, 200000], Saturn: [37931187, 130000] }; // km^3/s^2, closest safe pass in km
-const SITES = [[28.5, -80.6], [28.5, -80.6], [45.9, 63.3], [5.2, -52.8], [41, 100.3], [13.7, 80.2], [30.4, 131], [34.7, -120.6], [19.6, 110.9]]; // Florida, Baikonur, Kourou, Jiuquan, Sriharikota, Tanegashima, Vandenberg, Wenchang
 const V = { sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], add: (a, b, k = 1) => [a[0] + b[0] * k, a[1] + b[1] * k, a[2] + b[2] * k], dot: (a, b) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2], len: a => Math.hypot(a[0], a[1], a[2]), cross: (a, b) => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]], unit: a => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; } };
 const stC = z => z > 1e-4 ? (1 - Math.cos(Math.sqrt(z))) / z : z < -1e-4 ? (Math.cosh(Math.sqrt(-z)) - 1) / -z : .5 - z / 24;
 const stS = z => { if (z > 1e-4) { const s = Math.sqrt(z); return (s - Math.sin(s)) / (s * s * s); } if (z < -1e-4) { const s = Math.sqrt(-z); return (Math.sinh(s) - s) / (s * s * s); } return 1 / 6 - z / 120; };
@@ -407,77 +406,62 @@ function planMission(ps, t0, limit) { // ps: 2 planets for a direct flight, 3 fo
   }
   return best;
 }
-class Rockets {
+class Rockets { // one rocket at a time: it lands and disappears before the next one leaves
   constructor(S) {
-    this.S = S; this.list = []; this.wait = 1.2; this.news = ''; this.newsT = 0; this.max = 16; this.clock = 0; this.counts = { Earth: 0, Moon: 0, Mars: 0 };
-    this.P = Object.fromEntries(S.planets.map(p => [p.name, p])); this.P.Moon = S.moons[0];
-    this.L = new Lines(this.max * 1450); this.H = new Lines(this.max * 8); this.cloud = S.r.cloud(this.max * 2, new Float32Array(this.max * 10));
-    // some slingshots already on their way when the scene opens
-    const jd = S.jd; let n = 0; for (const names of [['Earth', 'Jupiter', 'Saturn'], ['Earth', 'Venus', 'Mars'], ['Earth', 'Jupiter', 'Uranus'], ['Earth', 'Jupiter', 'Neptune']]) for (let back = 60; back < 900 && n < 3; back += 45) { const m = planMission(names.map(k => this.P[k]), jd - back, 10.5); if (m && m.legs[1].tb > jd + 200) { this.fly(names, m, jd - back, true); n++; break; } }
+    this.S = S; this.k = null; this.pause = 0; this.waited = 0; this.next = null; this.news = ''; this.clock = 0; this.counts = { Earth: 0, Moon: 0, Mars: 0 };
+    this.P = Object.fromEntries(S.planets.map(p => [p.name, p])); this.P.Moon = S.moons[0]; this.L = new Lines(1400); this.H = new Lines(8); this.cloud = S.r.cloud(2, new Float32Array(10));
   }
-  fly(names, m, t0, old) {
-    const legs = m.legs, P = this.P, k = { names, legs, t0, t1: legs[legs.length - 1].tb, age: old ? 99 : 0, land: 0, path: [], from: P[names[0]], to: P[names[names.length - 1]] };
-    if (legs[1]) { // the ship passes on the outside of the bend, so the planet pulls its path round
-      const w = V.unit(V.sub(legs[1].v, legs[0].end)); k.by = P[names[1]]; k.side = V.unit([-w[0], -w[2], w[1]]); }
-    this.dress(k); for (const [i, l] of legs.entries()) { const n = clamp(Math.round((l.tb - l.ta) / 4), 110, 480); for (let j = i ? 1 : 0; j <= n; j++) { const t = mix(l.ta, l.tb, .5 - .5 * Math.cos(Math.PI * j / n)); k.path.push([t, ...this.arc(k, t)]); } }
-    this.list.push(k); return k;
-  }
-  dress(k) { // launch direction and orbit plane, starting from a real launch site when leaving Earth
-    const b = k.from, [la, lo] = b === this.P.Earth ? SITES[Math.floor(rnd(SITES.length))] : [rnd(-35, 35), rnd(-180, 180)], a = la * RAD, o = lo * RAD, l = [Math.cos(a) * Math.cos(o), Math.sin(a), -Math.cos(a) * Math.sin(o)], m = frame(b.tilt || 0, b.spin || 0), T = (x, y, z) => [m[0] * x + m[1] * y + m[2] * z, m[3] * x + m[4] * y + m[5] * z, m[6] * x + m[7] * y + m[8] * z];
-    k.u = T(...l); k.e = V.unit(V.cross(T(0, 1, 0), k.u)); const x = rnd(TAU), t = k.to.tilt || 0; k.lu = [Math.cos(x), 0, -Math.sin(x)]; k.lu = V.unit([k.lu[0] * Math.cos(t), k.lu[0] * Math.sin(t), k.lu[2]]); k.le = V.unit(V.cross([-Math.sin(t), Math.cos(t), 0], k.lu)); k.hist = [];
-  }
-  arc(k, t) { // interplanetary position at day t, bent round the flyby planet
-    const l = k.legs[1] && t > k.legs[1].ta ? k.legs[1] : k.legs[0], p = toDraw(propagate(l.r, l.v, t - l.ta)); if (!k.by) return p;
-    const c = toDraw(helio(k.by, t)), d = V.len(V.sub(p, c)), R = k.by.R; return V.add(p, k.side, 1.75 * R * Math.exp(-((d / (3.2 * R)) ** 2)));
-  }
-  lift(k, a) { const h = 1 + .42 * ease(clamp(a / 4.5, 0, 1)), w = .75 * Math.max(0, a - .7 + .7 * Math.exp(-a / .7)), c = Math.cos(w) * h * k.from.R, s = Math.sin(w) * h * k.from.R; return [0, 1, 2].map(i => k.u[i] * c + k.e[i] * s); }
-  drop(k, left) { const h = 1 + .42 * ease(clamp(left / 4.5, 0, 1)), w = -.75 * Math.max(0, left - .7 + .7 * Math.exp(-left / .7)), c = Math.cos(w) * h * k.to.R, s = Math.sin(w) * h * k.to.R; return [0, 1, 2].map(i => k.lu[i] * c + k.le[i] * s); }
-  launch(near) {
-    const P = this.P, jd = this.S.jd, x = Math.random(), from = x < .9 ? 'Earth' : x < .98 ? 'Moon' : 'Mars'; let done = null;
-    const go = (names, lim) => { const at = names[0] === 'Moon' ? ['Earth', ...names.slice(1)] : names, m = planMission(at.map(n => P[n]), jd, lim); if (m) { const k = this.fly(at, m, jd); if (names[0] === 'Moon') { k.from = P.Moon; k.names = names; this.dress(k); } done = k; } return m; };
-    const busy = names => names.length > 2 && (this.list.filter(k => k.by).length > 4 || this.list.some(k => k.by && k.names.join() === names.join() && jd - k.t0 < 250));
-    if (from === 'Mars') { if (!go(['Mars', 'Earth'], 9)) go(['Mars', 'Earth'], 60); }
-    else if (from === 'Moon') { if (Math.random() < .5) go(['Moon', 'Mars'], 8); }
-    else if (Math.random() < (near ? .3 : .8)) for (const r of [['Venus', 'Mars'], ['Jupiter', 'Saturn'], ['Mars'], ['Jupiter', 'Uranus'], ['Jupiter', 'Neptune'], ['Mars']].sort(() => Math.random() - .5)) if (!busy(['Earth', ...r]) && go(['Earth', ...r], r.length > 1 ? 10.5 : 7)) break;
-    if (!done && from !== 'Mars') { const a = P[from], b = from === 'Moon' ? P.Earth : P.Moon, loop = from === 'Earth' && Math.random() < .3; done = { names: loop ? ['Earth', 'Moon', 'Earth'] : [from, from === 'Moon' ? 'Earth' : 'Moon'], hop: true, loop, from: a, to: loop ? a : b, mid: b, age: 0, land: 0, T: loop ? 21 : 15, bend: rnd(.12, .3) * (Math.random() < .5 ? -1 : 1) }; this.dress(done); this.list.push(done); }
-    if (done) { this.counts[from]++; const n = done.names, mid = n.length > 2; this.news = 'rocket from ' + (n[0] === 'Moon' ? 'the Moon' : n[0]) + (done.loop ? ' looping round the Moon' : ' to ' + (n[n.length - 1] === 'Moon' ? 'the Moon' : n[n.length - 1]) + (mid ? ', slingshot past ' + n[1] : '')); this.newsT = 6; }
-  }
-  clear(p, b, k) { const d = V.sub(p, b.pos), l = V.len(d), m = b.R * k; return l < m ? V.add(b.pos, d, m / (l || 1)) : p; }
-  hop(k) { // Earth-Moon flights, in seconds of screen time
-    const a = k.age, A = k.from.pos, B = k.to.pos, up = V.add(A, this.lift(k, Math.min(a, 5) + 1.2 * (1 - Math.exp(-Math.max(0, a - 5) / 1.2)))), left = k.T - a, dn = V.add(B, this.drop(k, Math.min(left, 5) + 1.2 * (1 - Math.exp(-Math.max(0, left - 5) / 1.2)))); let p;
-    if (k.loop) { // free-return figure eight: swing behind the Moon and fall home
-      const M = k.mid.pos, d = V.sub(M, A), l = V.len(d), f = V.unit(d), g = V.unit(V.cross([0, 1, 0], f)), s = ease(clamp((a - 4) / (k.T - 8), 0, 1)), q = s * TAU, far = l + k.mid.R * 2, x = far * (1 - Math.cos(q)) / 2, y = -Math.sin(2 * q) * .3 * l * .55 * Math.sign(k.bend) * Math.sqrt(Math.sin(q / 2) ** 2 + .02), w = 1 - ease(clamp((a - 4) / 5, 0, 1)), z = 1 - ease(clamp((left - 4) / 5, 0, 1));
-      p = [0, 1, 2].map(i => A[i] + (f[i] * x + g[i] * y) * (1 - Math.max(w, z)) + (up[i] - A[i]) * w + (dn[i] - A[i]) * z); if (a > 4) p = this.clear(p, k.mid, 1.45);
-    } else { const s = ease(clamp((a - 3.5) / (k.T - 7), 0, 1)), d = V.sub(B, A), g = V.unit(V.cross([0, 1, 0], d)), y = Math.sin(s * Math.PI) ** 2 * k.bend * V.len(d); p = [0, 1, 2].map(i => mix(up[i], dn[i], s) + g[i] * y); }
-    if (a > 4) p = this.clear(p, k.from, 1.25); if (left > 4) p = this.clear(p, k.to, 1.25); return p;
-  }
-  step(dt, shot) {
-    const jd = this.S.jd, near = shot.on === 'Earth'; this.clock += dt; this.newsT -= dt; if (this.newsT < 0) this.news = '';
-    this.wait -= dt; if (this.wait < 0) { this.wait = near ? rnd(2.2, 4) : rnd(3.5, 7); if (this.list.length < this.max) this.launch(near); }
-    for (const k of this.list) {
-      k.age += dt; let p; const ref = k.hop ? this.P.Earth.pos : [0, 0, 0];
-      if (k.hop) { const w = V.sub(this.hop(k), ref); k.ease = k.ease && k.age > .6 ? V.add(k.ease, V.sub(w, k.ease), 1 - Math.exp(-dt * 5)) : w; p = V.add(ref, k.ease); if (k.age > k.T) k.land += dt; }
-      else {
-        const t = Math.min(jd, k.t1), c = this.arc(k, t); if (jd >= k.t1) k.land += dt;
-        const A = k.from, B = k.to, base = k.from === this.P.Moon ? this.P.Earth.pos : A.pos, wa = 1 - ease(clamp((V.len(V.sub(c, base)) - .1 * A.R) / (4.5 * A.R + 1), 0, 1)), wb = jd >= k.t1 ? 1 : 1 - ease(clamp(V.len(V.sub(c, B.pos)) / (4.5 * B.R + .5), 0, 1)), la = this.lift(k, k.age), lb = this.drop(k, Math.max(0, 5 - k.land));
-        p = c.map((x, i) => jd >= k.t1 ? B.pos[i] + lb[i] : x + wa * (la[i] + A.pos[i] - base[i]) + wb * lb[i]); if (k.age > 4.5) p = this.clear(p, A, 1.25); if (!k.land) p = this.clear(p, B, 1.25); if (k.by) p = this.clear(p, k.by, 1.25);
-      }
-      const h = k.hist, q = V.sub(p, ref), e = h[h.length - 1]; if (!e || V.len(V.sub(q, e)) > .012) { if (e) k.dir = V.unit(V.sub(q, e)); h.push(q); if (h.length > (k.hop ? 420 : 160)) h.shift(); } k.pos = p;
+  get flying() { return !!this.k; }
+  say(names) { const n = names.map(x => x === 'Moon' ? 'the Moon' : x); this.news = 'rocket from ' + n[0] + ' to ' + n[n.length - 1] + (n.length > 2 ? ', slingshot past ' + n[1] : ''); this.counts[names[0]]++; }
+  // Between planets. The whole path is worked out at launch, and the ship then follows exactly the line that is drawn.
+  fly(names, limit, outer) {
+    const P = this.P, S = this.S, moon = names[0] === 'Moon', at = moon ? ['Earth', ...names.slice(1)] : names, m = planMission(at.map(n => P[n]), S.jd, limit); if (!m) return false;
+    const legs = m.legs, t0 = S.jd, t1 = legs[legs.length - 1].tb; if (t1 - t0 > 4200) return false;
+    const N = 640, A = P[at[0]], B = P[at[at.length - 1]], by = at[2] && P[at[1]], off = moon ? V.sub(P.Moon.pos, P.Earth.pos) : [0, 0, 0], Ra = P[names[0]].R, base = [], times = []; let side = null, mid = 0;
+    if (by) { const w = V.sub(legs[1].v, legs[0].end); side = V.unit([-w[0], -w[2], w[1]]); mid = Math.round((legs[0].tb - t0) / (t1 - t0) * N); } // pass on the outside of the bend
+    for (let i = 0; i <= N; i++) { const t = mix(t0, t1, clamp(i / N, 1e-5, 1 - 1e-5)), l = legs[1] && t > legs[1].ta ? legs[1] : legs[0]; times.push(t); base.push(toDraw(propagate(l.r, l.v, t - l.ta))); }
+    // leave and arrive at the surface, straight along the way the ship is heading
+    const ends = (p, R, idx) => { const rel = idx.map(i => V.sub(base[i], toDraw(helio(p, times[i])))), far = rel.find(d => V.len(d) > 3 * R) || rel[rel.length - 1], dir = V.unit(far); return idx.map((_, n) => V.add([0, 0, 0], dir, R * Math.exp(-V.len(rel[n]) / (2.5 * R)))); };
+    const up = base.map((_, i) => i), out = ends(A, Ra, up), inn = ends(B, B.R, up.slice().reverse()).reverse(), start = off; const F = new Float64Array(3 * N + 3);
+    base.forEach((p, i) => { const d = V.sub(base[i], base[0]), w = moon ? Math.exp(-V.dot(d, d) / 9) : 0; for (let c = 0; c < 3; c++) F[i * 3 + c] = p[c] + out[i][c] + inn[i][c] + start[c] * w; });
+    const relax = (n, lo, hi, wt) => { const W = Float64Array.from({ length: hi - lo }, (_, i) => wt(i + lo)); for (; n--;) for (let c = 0; c < 3; c++) { let a = F[(lo - 1) * 3 + c]; for (let i = lo; i < hi; i++) { const q = F[i * 3 + c]; F[i * 3 + c] = q + W[i - lo] * ((a + F[i * 3 + 3 + c]) / 2 - q); a = q; } } }; // gentle smoothing
+    relax(60, 1, N, () => .5); const lo = Math.max(1, mid - 90), hi = Math.min(N, mid + 90);
+    if (by) { // round the corner where the two arcs meet, then widen the pass until it clears the planet
+      relax(260, lo, hi, i => .5 * Math.cos((i - mid) / 90 * Math.PI / 2) ** 2); const at = []; for (let i = lo; i < hi; i++) at.push(toDraw(helio(by, times[i])));
+      const add = q => { for (let i = 1; i < N; i++) { const g = q * Math.exp(-(((i - mid) / 70) ** 2)) * Math.min(1, i / 20, (N - i) / 20); for (let c = 0; c < 3; c++) F[i * 3 + c] += side[c] * g; } };
+      for (let n = 0; n < 40; n++) { let near = 1e9; for (let i = lo; i < hi; i++) { const b = at[i - lo]; near = Math.min(near, Math.hypot(F[i * 3] - b[0], F[i * 3 + 1] - b[1], F[i * 3 + 2] - b[2])); } if (near > 1.35 * by.R) break; add(.25 * by.R); }
     }
-    this.list = this.list.filter(k => k.land < (k.hop ? 4 : 9));
+    const pts = base.map((_, i) => [F[i * 3], F[i * 3 + 1], F[i * 3 + 2]]);
+    this.k = { names, t0, t1, pts, N, sling: !!by, rate: clamp((t1 - t0) / (outer ? 42 : 24), 4, 80), land: 0 }; this.say(names); return true;
+  }
+  hop(from) { const to = from === 'Moon' ? 'Earth' : 'Moon'; this.k = { names: [from, to], from: this.P[from], to: this.P[to], s: 0, T: 10, turn: Math.random() < .5 ? 1 : -1, land: 0 }; this.say(this.k.names); }
+  // Earth and Moon: one plain arc, drawn by eye because the Moon is shown far closer than it really is. No trail.
+  hopAt(k, s) { const A = k.from.pos, B = k.to.pos, d = V.sub(B, A), L = V.len(d), f = V.unit(d), g = V.unit(V.cross([0, 1, 0], f)), u = ease(s) * .75 + s * .25, a = V.unit(V.add(f, g, .9 * k.turn)), b = V.unit(V.add([-f[0], -f[1], -f[2]], g, .9 * k.turn)), p0 = V.add(A, a, k.from.R), p3 = V.add(B, b, k.to.R), p1 = V.add(p0, a, L * .3), p2 = V.add(p3, b, L * .3), v = 1 - u; return [0, 1, 2].map(i => v * v * v * p0[i] + 3 * v * v * u * p1[i] + 3 * v * u * u * p2[i] + u * u * u * p3[i]); }
+  step(dt, shot, st) {
+    this.clock += dt; const k = this.k;
+    if (k) {
+      if (k.pts) { const x = clamp((this.S.jd - k.t0) / (k.t1 - k.t0), 0, 1) * k.N, i = Math.min(k.N - 1, Math.floor(x)); k.at = x; k.pos = V.add(k.pts[i], V.sub(k.pts[i + 1], k.pts[i]), x - i); k.dir = V.unit(V.sub(k.pts[i + 1], k.pts[i])); if (x >= k.N) k.land += dt; }
+      else { k.s = Math.min(1, k.s + dt / k.T); k.pos = this.hopAt(k, k.s); k.dir = V.unit(V.sub(this.hopAt(k, Math.min(1, k.s + .004)), this.hopAt(k, Math.max(0, k.s - .004)))); if (k.s >= 1) k.land += dt; }
+      if (k.land > (k.pts ? 2 : .4)) { this.k = null; this.pause = 1.5; this.news = ''; this.waited = 0; } return;
+    }
+    if ((this.pause -= dt) > 0 || st < 6) return;
+    if (shot.on === 'Earth') { if (shot.secs - st > 11) this.hop(Math.random() < .9 ? 'Earth' : 'Moon'); return; }
+    if (!shot.fly || this.S.flown) return;
+    // wide view: choose who launches, then let the days run until the planets line up
+    this.waited += dt; this.pause = .3; const x = Math.random(), outer = shot.fly === 'outer'; if (!this.next) this.next = outer || x < .9 ? 'Earth' : x < .96 ? 'Moon' : 'Mars';
+    const late = this.waited > 11, any = a => a[Math.floor(rnd(a.length))]; let r, lim;
+    if (this.next === 'Mars') { r = ['Mars', 'Earth']; lim = late ? 60 : 9; } else if (this.next === 'Moon') { r = ['Moon', 'Mars']; lim = late ? 14 : 7; }
+    else if (outer) { r = late ? ['Earth', 'Jupiter'] : ['Earth', 'Jupiter', any(['Saturn', 'Saturn', 'Uranus'])]; lim = late ? 14 : 10.5; } else { r = any([['Earth', 'Mars'], ['Earth', 'Venus', 'Mars'], ['Earth', 'Venus', 'Mars']]); lim = r.length > 2 ? 10.5 : late ? 14 : 6; if (r.length > 2 && late) r = ['Earth', 'Mars'], lim = 14; }
+    if (this.fly(r, lim, outer)) { this.next = null; this.S.flown = true; }
   }
   draw(cam) {
-    const L = this.L, H = this.H, C = this.cloud, jd = this.S.jd; L.clear(); H.clear(); C.look.fill(0); C.pos.fill(0);
-    this.list.forEach((k, n) => {
-      const fade = 1 - clamp((k.land - (k.hop ? 1.5 : 5)) / (k.hop ? 2.5 : 4), 0, 1), ref = k.hop ? this.P.Earth.pos : [0, 0, 0], c = k.by ? [1, .5, .95] : k.names[0] === 'Mars' ? [1, .5, .3] : k.names[0] === 'Moon' ? [.8, .85, 1] : [1, .78, .4];
-      if (k.path) { const F = k.from.R * 2.5; // flown part bright, planned part faint and dashed
-        const st = k.path[0]; let run = 0, was = st; for (const q of k.path) { const [t, x, y, z] = q; run += Math.hypot(x - was[1], y - was[2], z - was[3]); was = q; const gap = run % 1.2 > .6; const near = clamp(Math.hypot(x - st[1], y - st[2], z - st[3]) / F - .4, 0, 1), done = t <= jd; if (!done && gap) L.cut(); else L.add(x, y, z, c[0], c[1], c[2], near * fade * (done ? .5 : .2)); } L.cut(); }
-      const h = k.hist; h.forEach((q, i) => { const u = (i + 1) / h.length; L.add(q[0] + ref[0], q[1] + ref[1], q[2] + ref[2], c[0], c[1], c[2], .85 * u * u * fade); }); L.cut();
-      if (k.land > 0 && k.hop || k.land > 5) return; const p = k.pos, d = k.dir || k.u, far = V.len(V.sub(cam.eye, p)), z = Math.max(.03, far * .0045), burn = k.age < 5 ? 1 : (k.hop ? k.T - k.age < 3.5 : k.land > 0) ? .8 : .22, fl = burn * (.8 + .2 * Math.sin(this.clock * 40 + n));
-      H.add(p[0] - d[0] * z, p[1] - d[1] * z, p[2] - d[2] * z, .75, .8, .9, 1.1); H.add(p[0] + d[0] * z, p[1] + d[1] * z, p[2] + d[2] * z, 1, 1, 1, 1.6); H.cut();
-      const f = V.add(p, d, -z * 1.6); C.pos.set(f, n * 6); C.look.set([z * (2.2 + 3.2 * fl), 1, .55, .18, 2.2 * fl], n * 10); C.pos.set(p, n * 6 + 3); C.look.set([z * 2.4, .85, .92, 1, .8], n * 10 + 5);
-    });
-    const r = this.S.r; r.drawLines(cam, L, 1.7); r.drawCloud(cam, C, true); r.drawLines(cam, H, 3.4);
+    const k = this.k; if (!k || !k.pos) return; const L = this.L, H = this.H, C = this.cloud, r = this.S.r; L.clear(); H.clear(); C.look.fill(0);
+    if (k.pts) { // flown part bright, the rest of the plan faint and dashed
+      const c = k.sling ? [1, .5, .95] : [1, .78, .4], fade = 1 - clamp(k.land / 2, 0, 1), n = Math.floor(k.at); let run = 0; for (let i = 0; i <= n; i++) L.add(...k.pts[i], ...c, .6 * fade); L.add(...k.pos, ...c, .6 * fade); L.cut();
+      for (let i = n + 1; i <= k.N; i++) { run += V.len(V.sub(k.pts[i], k.pts[i - 1])); if (run % 1.2 > .6) L.cut(); else L.add(...k.pts[i], ...c, .22); } L.cut(); r.drawLines(cam, L, 1.7); }
+    const v = 1 - clamp(k.land / .4, 0, 1); if (v <= 0) return; const p = k.pos, d = k.dir, z = Math.max(.03, V.len(V.sub(cam.eye, p)) * .0045), s = k.pts ? k.at / k.N : k.s, burn = Math.min(s, 1 - s) < (k.pts ? .03 : .16) ? 1 : .25, fl = burn * (.85 + .15 * Math.sin(this.clock * 40));
+    H.add(p[0] - d[0] * z, p[1] - d[1] * z, p[2] - d[2] * z, .75, .8, .9, 1.1 * v); H.add(p[0] + d[0] * z, p[1] + d[1] * z, p[2] + d[2] * z, 1, 1, 1, 1.6 * v); H.cut();
+    C.pos.set(V.add(p, d, -z * 1.6), 0); C.look.set([z * (2.2 + 3.2 * fl), 1, .55, .18, 2.2 * fl * v], 0); C.pos.set(p, 3); C.look.set([z * 2.4, .85, .92, 1, .8 * v], 5); r.drawCloud(cam, C, true); r.drawLines(cam, H, 3.4);
   }
   dispose() { this.S.r.freeCloud(this.cloud); }
 }
@@ -501,17 +485,17 @@ class Solar {
     const q = this.nt = 900, tl = new Float32Array(q * 5); this.seedT = Float32Array.from({ length: q * 4 }, (_, i) => i % 4 ? gauss() : Math.random());
     this.tail = r.cloud(q, tl);
     this.shots = [
-      { dist: 62, pitch: .5, yaw: .4, rate: .02, days: 9, secs: 24 },
-      { on: 'Earth', dist: 5.2, pitch: .3, off: .6, rate: .03, days: .15, secs: 28 },
+      { dist: 62, pitch: .5, yaw: .4, rate: .02, days: 9, secs: 24, fly: 'inner' },
+      { on: 'Earth', dist: 5.2, pitch: .3, off: .6, rate: .03, days: .15, secs: 31 },
       { on: 'Saturn', dist: 9.5, pitch: .3, off: .75, rate: .02, days: .5, secs: 20 },
-      { dist: 30, pitch: .24, yaw: 2.4, rate: .03, days: 4, secs: 20 },
+      { dist: 30, pitch: .24, yaw: 2.4, rate: .03, days: 6, secs: 22, fly: 'inner' },
       { on: 'Jupiter', dist: 9, pitch: .1, off: -.8, rate: .022, days: .4, secs: 20 },
-      { dist: 118, pitch: .85, yaw: 4, rate: .02, days: 50, secs: 26 },
-      { on: 'Earth', dist: 3.4, pitch: .16, off: .75, rate: .02, days: .15, secs: 20 },
+      { dist: 118, pitch: .85, yaw: 4, rate: .02, days: 30, secs: 24, fly: 'outer' },
+      { on: 'Earth', dist: 3.4, pitch: .16, off: .75, rate: .02, days: .15, secs: 31 },
       { on: 'Mars', dist: 3, pitch: .12, off: -.8, rate: .025, days: .2, secs: 16 },
       { on: 'Neptune', dist: 5.5, pitch: .1, off: .9, rate: .02, days: 2, secs: 16 }
     ];
-    this.duration = this.shots.reduce((a, s) => a + s.secs, 0); this.i = 0; this.st = 0; this.place(); this.rockets = new Rockets(this);
+    this.duration = Infinity; this.rate = this.shots[0].days; this.heldFor = 0; this.flown = false; this.i = 0; this.st = 0; this.place(); this.rockets = new Rockets(this);
   }
   place() {
     const T = (this.jd - 2451545) / 36525, L = this.L; L.clear(); const v = [0, 0, 0];
@@ -523,19 +507,27 @@ class Solar {
     const E = solveKepler(TAU * (this.jd - 2460239.5) / 1204, this.comet.e); onOrbit(this.comet, E, this.cpos); onOrbit(this.comet, E - .02, this.cprev);
     for (let k = 0; k < 400; k++) { onOrbit(this.comet, E - k / 399 * TAU, v); L.add(v[0], v[1], v[2], .5, .9, .85, .03 + .12 * Math.pow(1 - k / 399, 3)); } L.cut();
   }
+  aim(s) { // pick the camera side with no other planet in the way
+    const p = this.planets.find(q => q.name === s.on), y0 = Math.atan2(-p.pos[0], -p.pos[2]); let best = -1;
+    for (const o of [s.off, -s.off, s.off * 1.5, -s.off * 1.5]) {
+      const y = y0 + o + s.rate * s.secs / 2, c = Math.cos(s.pitch), f = [c * Math.sin(y), Math.sin(s.pitch), c * Math.cos(y)], e = V.add(p.pos, f, s.dist); let clear = 1.2;
+      for (const q of [this.sun, ...this.planets]) if (q !== p) { const d = V.sub(q.pos, e), l = V.len(d); if (l < s.dist * 1.15) clear = Math.min(clear, Math.acos(clamp(-V.dot(d, f) / l, -1, 1)) - Math.asin(Math.min(1, q.R * 1.2 / l))); }
+      if (clear > best + .05) { best = clear; s.use = o; } }
+  }
   shot(s, t, out) {
     const p = s.on && this.planets.find(q => q.name === s.on); let yaw = s.yaw;
-    if (p) yaw = Math.atan2(-p.pos[0], -p.pos[2]) + s.off;
-    out.t = p ? p.pos : [0, 0, 0]; out.y = yaw + s.rate * t; out.p = s.pitch + .04 * Math.sin(t * .13); out.d = s.dist * (1 - .1 * t / s.secs); return out;
+    if (p) yaw = Math.atan2(-p.pos[0], -p.pos[2]) + (s.use || s.off);
+    out.t = p ? p.pos : [0, 0, 0]; out.y = yaw + s.rate * t; out.p = s.pitch + .04 * Math.sin(t * .13); out.d = s.dist * (1 - .1 * Math.min(1, t / s.secs)); return out;
   }
   step(dt, time) {
     this.st += dt; const S = this.shots; let s = S[this.i];
-    if (this.st > s.secs) { this.st = 0; this.i = (this.i + 1) % S.length; s = S[this.i]; }
+    if (this.st > s.secs && !this.rockets.flying) { // a shot waits for its rocket to land
+      this.heldFor = this.st; this.st = 0; this.flown = false; this.i = (this.i + 1) % S.length; s = S[this.i]; if (s.on) this.aim(s); if (!this.i) this.duration = 0; } // the tour is over
     const prev = S[(this.i + S.length - 1) % S.length], first = time < S[0].secs && this.i === 0, k = first ? 1 : ease(clamp(this.st / 7, 0, 1));
-    this.jd += dt * mix(prev.days, s.days, k); this.moonT += dt * .35;
+    const go = this.rockets.k, want = go && go.pts ? go.rate : s.fly && !this.flown && this.st > 6 ? Math.max(s.days, 20) : s.days; this.rate += (want - this.rate) * (1 - Math.exp(-dt * 1.3)); this.jd += dt * this.rate; this.moonT += dt * .35;
     for (const p of this.planets) p.spin += dt * (p.name === 'Venus' ? -.02 : p.kind === 2 ? .12 : .07);
-    this.place(); this.rockets.step(dt, s, mix(prev.days, s.days, k));
-    const a = this.shot(prev, prev.secs + this.st, {}), b = this.shot(s, this.st, {});
+    this.place(); this.rockets.step(dt, s, this.st);
+    const a = this.shot(prev, (this.heldFor || prev.secs) + this.st, {}), b = this.shot(s, this.st, {});
     this.cam = { t: a.t.map((x, i) => mix(x, b.t[i], k)), y: a.y + wrap(b.y - a.y) * k, p: mix(a.p, b.p, k), d: Math.exp(mix(Math.log(a.d), Math.log(b.d), k)) };
     const day = this.jd - 2451545, c = this.cloud.pos, B = this.belt;
     for (let i = 0, j = 0, q = 0; i < this.nb; i++, j += 4) { const w = B[j + 1] + B[j + 2] * day, r = B[j]; c[q++] = Math.cos(w) * r; c[q++] = B[j + 3]; c[q++] = -Math.sin(w) * r; }
