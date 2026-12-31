@@ -3,6 +3,8 @@
  *   const sim = new SpaceSim(canvas, { scene: 'solar', cycle: true });
  *   sim.start();
  *
+ * Load earth-map.js before this file for a real map of Earth.
+ *
  * Options   scene    'solar' | 'threebody' | 'galaxies' | 'blackhole'
  *           cycle    move to the next scene when one finishes (default true)
  *           maxScale highest device pixel ratio to render at (default 2)
@@ -74,7 +76,7 @@ void main(){vec2 q=vec2(float(gl_VertexID&1),float(gl_VertexID>>1))*2.-1.;
  vec3 c=(view*vec4(center,1.)).xyz, f=normalize(-c), r=normalize(cross(vec3(0,1,0),f)), u=cross(f,r);
  v=c+(r*q.x+u*q.y)*R*1.35; gl_Position=toClip(v);}`,
   HEAD + CAM + NOISE + `
-uniform vec3 center,light,c1,c2,c3,atmo; uniform float R,time,seed,ring; uniform int kind; uniform mat3 loc;
+uniform vec3 center,light,c1,c2,c3,atmo; uniform float R,time,seed,ring; uniform int kind; uniform mat3 loc; uniform sampler2D day0,night0; uniform float mapped;
 in vec3 v; out vec4 o;
 void main(){
   vec3 c=(view*vec4(center,1.)).xyz, d=normalize(v); float t=dot(c,d);
@@ -105,10 +107,16 @@ void main(){
     float land=smoothstep(.50,.53,f+.12*(g-.5)), ice=smoothstep(.80,.88,abs(p.y)+.12*(g-.5));
     vec3 ln=mix(vec3(.09,.19,.06),vec3(.42,.33,.18),smoothstep(.4,.62,g+.25*(.5-abs(p.y))));
     col=mix(vec3(.012,.05,.15),ln,land); col=mix(col,vec3(.85,.9,.95),ice);
+    float lights=land*(1.-ice)*smoothstep(.56,.74,ns(p*34.));
+    if(mapped>.5){ // real map: longitude grows eastward from local +x toward -z
+      float ua=atan(-p.z,p.x)/6.2831853+.5, ub=fract(ua+.5)-.5, u=fwidth(ua)<=fwidth(ub)+1e-4?ua:ub, lat=.5-asin(clamp(p.y,-1.,1.))/3.14159265;
+      vec3 m=texture(day0,vec2(u,lat)).rgb; land=1.-smoothstep(.0,.05,m.b-max(m.r,m.g)*1.02); col=pow(m,vec3(1.55))*1.5+vec3(.004,.012,.03);
+      ice=smoothstep(.985,.996,p.y+.012*(g-.5)); col=mix(col,vec3(.85,.9,.95),ice); lights=texture(night0,vec2(u,lat)).r*1.6;
+    }
     float sp=pow(max(dot(n,normalize(L+V)),0.),70.)*(1.-land)*(1.-ice);
-    float cl=smoothstep(.5,.72,fbm(p*vec3(3.2,5.,3.2)+vec3(time*.012,0,seed)+.7*fbm(p*4.)));
-    em=vec3(1.,.62,.25)*land*(1.-ice)*smoothstep(.56,.74,ns(p*34.))*smoothstep(.08,-.15,nl)*.6*(1.-cl);
-    col=mix(col,vec3(.92),cl*.85)+sp*.7*(1.-cl);
+    float cl=smoothstep(.56,.8,fbm(p*vec3(3.2,5.,3.2)+vec3(time*.012,0,seed)+.7*fbm(p*4.)));
+    em=vec3(1.,.62,.25)*lights*smoothstep(.08,-.15,nl)*.6*(1.-cl);
+    col=mix(col,vec3(.92),cl*.8)+sp*.7*(1.-cl);
   }
   if(ring>.5){ // shadow the rings cast on the planet
     vec3 l=loc*L; float k=-p.y/(abs(l.y)<1e-3?1e-3:l.y);
@@ -189,7 +197,13 @@ class Renderer {
     for (const k in SH) this.p[k] = this.program(SH[k][0] || QUAD, SH[k][1], k);
     this.empty = gl.createVertexArray();
     this.lineBuf = this.lineVao(); this.rt = null;
-    this.makeStars();
+    this.makeStars(); this.loadEarth(root.SPACE_EARTH);
+  }
+  loadEarth(map) { // without earth-map.js the Earth falls back to invented continents
+    this.earth = []; if (!map) return; const gl = this.gl;
+    [map.day, map.night].forEach((src, i) => { const im = new Image(); im.onload = () => {
+      if (gl.isContextLost()) return; const t = gl.createTexture(); gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, im); gl.generateMipmap(gl.TEXTURE_2D);
+      gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.REPEAT); gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE); this.earth[i] = t; }; im.src = src; });
   }
   program(vs, fs, name) {
     const gl = this.gl, p = gl.createProgram();
@@ -280,6 +294,8 @@ class Renderer {
     gl.uniform3fv(u.center, b.pos); gl.uniform1f(u.R, b.R); gl.uniform3fv(u.light, light); gl.uniform1i(u.kind, b.kind);
     gl.uniform3fv(u.c1, b.c1); gl.uniform3fv(u.c2, b.c2); gl.uniform3fv(u.c3, b.c3 || b.c1); gl.uniform3fv(u.atmo, b.atmo || [0, 0, 0]);
     gl.uniform1f(u.time, time); gl.uniform1f(u.seed, b.seed || 0); gl.uniform1f(u.ring, b.ring || 0); gl.uniformMatrix3fv(u.loc, false, frame(b.tilt || 0, b.spin || 0));
+    const map = b.kind === 3 && this.earth[0] && this.earth[1]; gl.uniform1f(u.mapped, map ? 1 : 0); gl.uniform1i(u.day0, 0); gl.uniform1i(u.night0, 1);
+    [0, 1].forEach(i => { gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, map ? this.earth[i] : null); }); gl.activeTexture(gl.TEXTURE0);
     gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
   }
   drawRing(cam, b, light) {
@@ -364,7 +380,7 @@ class Solar {
       { dist: 30, pitch: .24, yaw: 2.4, rate: .03, days: 4, secs: 20 },
       { on: 'Jupiter', dist: 9, pitch: .1, off: -.8, rate: .022, days: .4, secs: 20 },
       { dist: 125, pitch: .85, yaw: 4, rate: .02, days: 45, secs: 22 },
-      { on: 'Earth', dist: 3.6, pitch: .16, off: 1.05, rate: .02, days: .12, secs: 20 },
+      { on: 'Earth', dist: 3.6, pitch: .16, off: .75, rate: .02, days: .12, secs: 20 },
       { on: 'Mars', dist: 3, pitch: .12, off: -.8, rate: .025, days: .2, secs: 16 },
       { on: 'Neptune', dist: 5.5, pitch: .1, off: .9, rate: .02, days: 2, secs: 16 }
     ];
