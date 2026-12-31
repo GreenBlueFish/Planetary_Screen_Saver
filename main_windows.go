@@ -38,6 +38,7 @@ type settings struct {
 	Mode        string   `json:"mode"` // "low" or "high"
 	Captions    bool     `json:"captions"`
 	AllMonitors bool     `json:"allMonitors"`
+	Version     int      `json:"version"`
 }
 
 func settingsPath() string { return filepath.Join(os.Getenv("APPDATA"), appName, "settings.json") }
@@ -49,10 +50,14 @@ func loadSettings() settings {
 			return settings{Mode: "low", AllMonitors: true}
 		}
 	}
+	if s.Version < 2 && len(s.Scenes) > 0 { // saved before these scenes existed
+		s.Scenes = append(s.Scenes, "asteroids", "supernova", "pulsar", "voyager")
+	}
 	return s
 }
 
 func (s settings) save() error {
+	s.Version = 2
 	b, err := json.MarshalIndent(s, "", "  ")
 	if err != nil {
 		return err

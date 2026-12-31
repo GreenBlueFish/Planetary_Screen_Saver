@@ -1,6 +1,6 @@
 # Planetary Screen Saver
 
-A Windows screen saver with a solar system, rockets, the three-body problem, colliding galaxies and a black hole.
+A Windows screen saver with eight space scenes, from a working solar system with rockets to a black hole.
 
 ## Install
 
@@ -30,11 +30,18 @@ GitHub also builds and tests it on every push. Pushing a tag such as `v1.0` also
 
 - **Solar system**: planets at their real positions for today's date, from JPL mean orbital elements, plus the asteroid belt, Kuiper belt and comet Encke. The camera tours the planets while rockets launch one at a time, about 90% from Earth, 8% from the Moon and 2% from Mars.
 - **Three-body problem**: known repeating orbits, and random chaotic systems with a near-identical ghost copy that drifts apart.
+- **Asteroid field**: a flight between 2,600 tumbling rocks near a ringed giant.
+- **Supernova**: a red supergiant collapses, explodes and leaves a glowing remnant.
+- **Pulsar**: a spinning neutron star with its magnetic field and two sweeping beams.
+- **Voyager 1**: a 3D model of the probe leaving the Sun behind, with its current distance in the caption.
 - **Galaxy collision**: 26,000 stars pulled around by two moving cores.
 - **Black hole**: light paths bent by gravity, traced per pixel.
 
 ### What's real and what isn't
 
+- The asteroid field is packed far tighter than any real belt, where you would rarely see two rocks at once.
+- The supernova plays years to centuries of change in about a minute. The pulsar is slowed down so you can see it turn.
+- Voyager's shape is simplified but built to roughly real size. Its distance is an estimate from its known speed, and it is lit much brighter than it would be out there.
 - Flights between planets follow real orbits, solved between where the planets actually are on the launch and arrival dates. Rockets usually wait until the planets line up well.
 - Slingshots (pink) go past Venus or Jupiter. The speed relative to that planet matches on the way in and out, and the turn is one its gravity could make. The corner is rounded and drawn wide of the planet so you can see it.
 - Earth-Moon trips are drawn by eye and have no path line, because the Moon is drawn much closer than it really is.
@@ -66,7 +73,7 @@ The options and methods are listed at the top of `Planet_Sim/space-sim.js`. It l
 
 ## Demo controls
 
-Drag to look around, scroll to zoom, `1` to `4` to pick a scene, space to pause, `F` for full screen.
+Drag to look around, scroll to zoom, `1` to `8` to pick a scene, space to pause, `F` for full screen.
 
 ## Image credits
 

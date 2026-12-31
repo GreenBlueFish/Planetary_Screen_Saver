@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Space simulation</title>
-<meta name="claude:search" content="Full-screen WebGL space simulation made to sit behind a screensaver. Cycles through four scenes: the solar system at real planet positions, three-body orbits, two galaxies colliding, and a black hole bending light. Drag to look around, scroll to zoom, or pick a scene from the bar at the bottom. Dark, glowing, cinematic orrery.">
+<meta name="claude:search" content="Full-screen WebGL space simulation made to sit behind a screensaver. Cycles through eight scenes: the solar system with rockets, an asteroid field, three-body orbits, a supernova, a pulsar, colliding galaxies, Voyager 1 and a black hole. Drag to look around, scroll to zoom, or pick a scene from the bar at the bottom. Dark, glowing, cinematic orrery.">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <style>
 *{box-sizing:border-box;min-width:0}
@@ -13,8 +13,8 @@ canvas:active{cursor:grabbing}
 .idle .ui{opacity:0}.idle canvas{cursor:none}.ui:focus-within{opacity:1}
 h1{font-size:22px;font-weight:600;line-height:1.2;margin:0}
 p{margin:2px 0 0;font-variant-numeric:tabular-nums;color:#cfc8bb}
-nav{display:flex;flex-wrap:wrap;gap:4px;pointer-events:auto}
-.idle nav{pointer-events:none}
+nav{display:flex;flex-wrap:wrap;gap:4px;pointer-events:auto}@media(max-width:600px){nav button{font-size:14px}}
+.idle nav{pointer-events:none}nav{max-width:780px}
 button{font:inherit;min-height:44px;padding:0 14px;border:0;border-radius:8px;background:#0009;color:inherit;cursor:pointer}
 button:hover{background:#333c}button:focus-visible{outline:2px solid #ffb45c}
 button[aria-pressed=true]{background:#f4efe6;color:#111;text-shadow:none}
@@ -24,7 +24,7 @@ button[aria-pressed=true]{background:#f4efe6;color:#111;text-shadow:none}
 <canvas id="c" aria-label="Space simulation"></canvas>
 <div id="err" hidden>This needs WebGL2, which this browser or device has turned off.</div>
 <div class="ui"><div><h1 id="t"></h1><p id="d"></p></div>
-<nav aria-label="Controls"><button data-s="solar">Solar system</button><button data-s="threebody">Three-body</button><button data-s="galaxies">Galaxies</button><button data-s="blackhole">Black hole</button><button id="cy">Auto-cycle</button><button id="pa">Pause</button><button id="fs">Full screen</button></nav></div>
+<nav aria-label="Controls"><button data-s="solar">Solar system</button><button data-s="asteroids">Asteroids</button><button data-s="threebody">Three-body</button><button data-s="supernova">Supernova</button><button data-s="pulsar">Pulsar</button><button data-s="galaxies">Galaxies</button><button data-s="voyager">Voyager 1</button><button data-s="blackhole">Black hole</button><button id="cy">Auto-cycle</button><button id="pa">Pause</button><button id="fs">Full screen</button></nav></div>
 <script src="earth-map.js"></script>
 <script src="planet-maps.js"></script>
 <script src="space-sim.js"></script>

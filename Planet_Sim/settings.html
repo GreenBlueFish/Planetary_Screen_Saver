@@ -5,16 +5,21 @@
 body{margin:0;padding:20px 24px;background:#11100e;color:#f4efe6;color-scheme:dark;font:15px/1.4 "Segoe UI",system-ui,sans-serif;user-select:none}
 h1{font-size:20px;font-weight:600;margin:0 0 14px}
 fieldset{border:0;padding:0;margin:0 0 16px}legend{padding:0;margin-bottom:4px;color:#b8b0a2}
+.g{display:grid;grid-template-columns:1fr 1fr;column-gap:12px}.g legend{grid-column:1/-1}
 label{display:flex;gap:10px;align-items:center;min-height:32px}input{width:17px;height:17px;margin:0;accent-color:#ffb45c}
 .b{display:flex;gap:8px;justify-content:flex-end;margin-top:20px}
 button{font:inherit;min-height:36px;padding:0 16px;border:0;border-radius:6px;background:#33302b;color:inherit}button:hover{background:#474239}
 #save{background:#ffb45c;color:#1b1206;font-weight:600}#test{margin-right:auto}:focus-visible{outline:2px solid #fff;outline-offset:2px}
 </style></head><body><h1>Planetary Screen Saver</h1>
 <form id="f">
-<fieldset><legend>Scenes to show</legend>
-<label><input type="checkbox" name="scenes" value="solar">Solar system and rockets</label>
+<fieldset class="g"><legend>Scenes to show</legend>
+<label><input type="checkbox" name="scenes" value="solar">Solar system</label>
+<label><input type="checkbox" name="scenes" value="asteroids">Asteroid field</label>
 <label><input type="checkbox" name="scenes" value="threebody">Three-body problem</label>
+<label><input type="checkbox" name="scenes" value="supernova">Supernova</label>
+<label><input type="checkbox" name="scenes" value="pulsar">Pulsar</label>
 <label><input type="checkbox" name="scenes" value="galaxies">Galaxy collision</label>
+<label><input type="checkbox" name="scenes" value="voyager">Voyager 1</label>
 <label><input type="checkbox" name="scenes" value="blackhole">Black hole</label></fieldset>
 <fieldset><legend>Performance</legend>
 <label><input type="radio" name="mode" value="low">Quiet: low-power GPU, 30 fps</label>
@@ -27,7 +32,7 @@ button{font:inherit;min-height:36px;padding:0 16px;border:0;border-radius:6px;ba
 <script>{
 const f = document.getElementById('f'), $ = i => document.getElementById(i), send = o => window.chrome?.webview?.postMessage(JSON.stringify(o));
 let s = {}; try { s = JSON.parse(new URLSearchParams(location.search).get('s')) || {}; } catch {}
-const on = s.scenes?.length ? s.scenes : ['solar', 'threebody', 'galaxies', 'blackhole'];
+const on = s.scenes?.length ? s.scenes : [...f.querySelectorAll('[name=scenes]')].map(e => e.value);
 f.querySelectorAll('[name=scenes]').forEach(e => e.checked = on.includes(e.value));
 f.elements.mode.value = s.mode === 'high' ? 'high' : 'low'; f.elements.captions.checked = !!s.captions; f.elements.allMonitors.checked = s.allMonitors !== false;
 const read = () => ({ scenes: [...f.querySelectorAll('[name=scenes]:checked')].map(e => e.value), mode: f.elements.mode.value, captions: f.elements.captions.checked, allMonitors: f.elements.allMonitors.checked });

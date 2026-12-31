@@ -5,7 +5,7 @@
  *
  * Load earth-map.js and planet-maps.js before this file for real planet maps.
  *
- * Options   scene    'solar' | 'threebody' | 'galaxies' | 'blackhole'
+ * Options   scene    'solar' | 'asteroids' | 'threebody' | 'supernova' | 'pulsar' | 'galaxies' | 'voyager' | 'blackhole'
  *           cycle    move to the next scene when one finishes (default true)
  *           scenes   which scenes to cycle through (default all), e.g. ['solar', 'blackhole']
  *           fps      frame rate cap, 0 for none (default 30)
@@ -41,7 +41,69 @@ const CAM = `
 uniform mat4 view; uniform vec4 proj; // fx, fy, A, B
 vec4 toClip(vec3 v){return vec4(v.x*proj.x,v.y*proj.y,proj.z*v.z+proj.w,-v.z);}
 `;
+const VOL = `
+uniform highp sampler3D nz; // 64^3 random values, repeating
+float nt(vec3 p){vec3 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);return texture(nz,(i+f+.5)/64.).r;}
+float ft(vec3 p){return .5*nt(p)+.25*nt(p*2.03+7.1)+.125*nt(p*4.1+3.3)+.0625*nt(p*8.3+1.7);}
+`;
+const RAY = `
+uniform vec3 eye; uniform mat3 basis; uniform vec2 fov; in vec2 uv; vec3 ray(){return normalize(basis*vec3((uv*2.-1.)*fov,-1.));}
+`;
 const SH = {
+  // solid objects: vertex colour plus one instance record (position, scale / axis, angle / tint, seed)
+  mesh: [HEAD + CAM + `
+layout(location=0) in vec3 pos; layout(location=1) in vec3 nor; layout(location=2) in vec4 col;
+layout(location=3) in vec4 i0; layout(location=4) in vec4 i1; layout(location=5) in vec4 i2;
+out vec3 n,w,lp; out vec4 c; flat out vec4 ax; flat out float sd;
+vec3 rot(vec3 v,vec4 a){float s=sin(a.w),k=cos(a.w);return v*k+cross(a.xyz,v)*s+a.xyz*dot(a.xyz,v)*(1.-k);}
+void main(){lp=pos;n=rot(nor,i1);w=rot(pos*i0.w,i1)+i0.xyz;c=vec4(col.rgb*i2.rgb,col.a);ax=i1;sd=i2.w;gl_Position=toClip((view*vec4(w,1.)).xyz);}`,
+  HEAD + VOL + `
+uniform vec3 eye,sun,light,fill; uniform float bump; uniform vec2 fog; in vec3 n,w,lp; in vec4 c; flat in vec4 ax; flat in float sd; out vec4 o;
+vec3 rot(vec3 v,vec4 a){float s=sin(a.w),k=cos(a.w);return v*k+cross(a.xyz,v)*s+a.xyz*dot(a.xyz,v)*(1.-k);}
+float hf(vec3 p){return nt(p*5.)*.55+nt(p*12.)*.3+nt(p*29.)*.15;}
+void main(){
+  vec3 V=eye-w; float d=length(V); V/=d; vec3 N=normalize(n); if(dot(N,V)<0.)N=-N; vec3 col=c.rgb; float f=1.-smoothstep(fog.x,fog.y,d); if(f<=0.)discard;
+  if(bump>0.){vec3 p=lp+sd; float e=.02,h=hf(p); vec3 g=rot(vec3(hf(p+vec3(e,0,0)),hf(p+vec3(0,e,0)),hf(p+vec3(0,0,e)))-h,ax)/e; g-=N*dot(g,N); N=normalize(N-g*.17*bump/(1.+pow(length(fwidth(lp))*20.,2.))); col*=.13+.42*h+.12*nt(p*2.); }
+  float nl=dot(N,sun), day=max(nl,0.), m=c.a; vec3 H=normalize(sun+V); float sp=pow(max(dot(N,H),0.),mix(18.,90.,m))*m*step(0.,nl);
+  vec3 R=reflect(-V,N); float env=.03+.05*pow(max(dot(R,normalize(vec3(.35,.8,.49))),0.),2.)+.6*pow(max(dot(R,sun),0.),12.);
+  vec3 r=col*(light*day+fill*(1.+.8*dot(N,normalize(vec3(.82,-.2,.35)))+.35*dot(N,V)))+mix(vec3(1),col,step(.7,m))*(light*sp*.9+env*m*.5); r+=light*col*pow(1.-max(dot(N,V),0.),4.)*max(dot(-V,sun),0.)*smoothstep(-.35,.2,nl)*.8;
+  o=vec4(r*f,f);
+}`],
+
+  sky: ['', HEAD + VOL + RAY + `
+uniform float gain; out vec4 o;
+void main(){vec3 d=ray(); float e=dot(d,normalize(vec3(.35,.8,.49))),b=exp(-e*e*16.),n=ft(d*3.1+1.),q=ft(d*7.+4.); float core=exp(-(1.-dot(d,normalize(vec3(.82,-.38,.03))))*2.6);
+ float lane=smoothstep(.36,.6,ft(d*5.+vec3(e*9.,3.,1.)))*exp(-e*e*70.);
+ float g=smoothstep(.22,.72,n)*(.45+1.1*q); vec3 c=vec3(.016,.017,.027)*b*(.2+1.8*g)+vec3(.105,.062,.036)*core*b*b*(.25+1.6*g); c*=1.-.92*lane; c+=vec3(.035,.005,.012)*pow(smoothstep(.5,.75,ft(d*4.3+9.)),2.)*b; o=vec4(c*gain,1);}`],
+
+  nova: ['', HEAD + VOL + RAY + `
+uniform float R,age; uniform vec3 seed; out vec4 o;
+void main(){
+  vec3 v=ray(); float M=R*1.3,b=dot(eye,v),h=b*b-dot(eye,eye)+M*M; if(h<0.)discard; h=sqrt(h); float t0=max(-b-h,0.),t1=-b+h; if(t1<0.)discard;
+  const int N=46; float dt=(t1-t0)/float(N),t=t0+dt*fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5),a=1.; vec3 c=vec3(0); float hot=exp(-age/4.5),ds=dt/R;
+  float thin=mix(.17,.1,smoothstep(0.,30.,age)), gain=(2.1+5.*hot)*mix(1.,.55,smoothstep(20.,55.,age))*smoothstep(0.,.5,age);
+  for(int i=0;i<N;i++){vec3 q=(eye+v*t)/R; float r=length(q);
+    if(r<1.3){float w=ft(q*2.1+seed),rr=r+(w-.47)*.42+(nt(q*6.+seed)-.5)*.07; float s=(rr-.74)/thin,shell=exp(-s*s);
+     float n=ft(q*3.9+seed*1.7+.7*w),rd=pow(max(1.-abs(n-.47)*5.5,0.),3.),fine=nt(q*21.+seed);
+     float den=shell*(.035+2.9*rd*rd*(.3+1.2*fine)+.5*rd*n), inner=exp(-r*r*9.)*.22+.05*exp(-pow((r-.45)/.22,2.))*max(n*3.-.9,0.);
+     vec3 k=mix(vec3(.12,.75,.85),vec3(1.,.20,.13),smoothstep(.60,.80,rr)); k=mix(k,vec3(1.,.66,.26),smoothstep(.35,.9,rd)*.65); k=mix(k,vec3(1.,.82,.62),hot);
+     vec3 em=k*den+mix(vec3(.25,.42,1.),vec3(1.,.8,.6),hot)*inner*.55; c+=a*em*ds*gain; a*=exp(-den*ds*1.1);} t+=dt;}
+  o=vec4(c,(1.-a)*.8);
+}`],
+
+  pulsar: ['', HEAD + VOL + RAY + `
+uniform float time,ph,tilt; out vec4 o;
+void main(){
+  vec3 v=ray(); float tc=-dot(eye,v),M=13.; vec3 c=vec3(0); const int N=60; float j=fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5);
+  for(int i=0;i<N;i++){float s=(float(i)+j)/float(N)*2.-1.,g=s*(.12+.88*abs(s)),t=tc+M*g,dt=M*(.12+1.76*abs(s))*2./float(N); if(t<.05)continue;
+    vec3 p=eye+v*t; float r=length(p); if(r<.3)continue; vec3 d=p/r; float a=ph-r*.13; vec3 m=vec3(sin(tilt)*cos(a),cos(tilt),-sin(tilt)*sin(a)); // the beam trails back because its light takes time to get out
+    float k=dot(d,m),th=2.*(1.-abs(k)),fl=nt(vec3(p*1.1-m*sign(k)*time*5.)); float beam=(exp(-th/.0065)*1.5+exp(-th/.035)*.32)*(.45+1.1*fl)/(.35+r*.62)*exp(-r*.10);
+    float q=length(p.xz),hh=p.y/(.10+.06*q),w=.5+.5*sin(q*2.6-time*1.5+3.*nt(vec3(p.xz*.5,time*.1))); float tor=exp(-hh*hh)*w*w*w*smoothstep(1.2,2.6,q)*exp(-q*.34)*(.4+1.2*nt(p*2.2));
+    float n=ft(p*.33+5.),fil=pow(max(1.-abs(n-.47)*7.,0.),4.)*smoothstep(3.,7.,r)*smoothstep(13.,8.,r);
+    c+=dt*(vec3(.40,.66,1.)*beam*2.3+vec3(.36,.42,1.)*tor*.42+mix(vec3(.75,.16,.24),vec3(.15,.5,.6),smoothstep(6.,10.,r))*fil*.011);}
+  o=vec4(c,0);
+}`],
+
   points: [HEAD + CAM + `
 layout(location=0) in vec3 pos; layout(location=1) in float size; layout(location=2) in vec4 color;
 uniform float H, sky; out vec4 c;
@@ -54,7 +116,7 @@ void main(){
   gl_PointSize=min(px,400.);
 }`, HEAD + `in vec4 c; out vec4 o;
 void main(){vec2 q=gl_PointCoord*2.-1.;float d=dot(q,q);if(d>1.)discard;
- float f=exp(-d*4.5)-.011;o=vec4(c.rgb*c.a*max(f,0.),0.);}`],
+ float f=exp(-d*4.5)*(1.-d*d);o=vec4(c.rgb*c.a*max(f,0.),0.);}`],
 
   // each instance is one segment between two consecutive points of a buffer
   lines: [HEAD + CAM + `
@@ -202,7 +264,7 @@ class Renderer {
     this.p = {};
     for (const k in SH) this.p[k] = this.program(SH[k][0] || QUAD, SH[k][1], k);
     this.empty = gl.createVertexArray();
-    this.lineBuf = this.lineVao(); this.rt = null;
+    this.lineBuf = this.lineVao(); this.rt = null; this.ms = null; this.maxMs = Math.min(4, gl.getParameter(gl.MAX_SAMPLES) || 0); this.makeNoise();
     this.makeStars(); this.maps = {};
     const E = root.SPACE_EARTH; this.loadMaps({ ...root.SPACE_PLANETS, ...(E && { earth: E.day, night: E.night }) });
   }
@@ -246,19 +308,49 @@ class Renderer {
     this.rt = [this.target(w, h, true)];
     for (let i = 0; i < 6 && Math.min(w, h) > 8; i++) { w = Math.max(1, w >> 1); h = Math.max(1, h >> 1); this.rt.push(this.target(w, h)); }
   }
+  makeNoise() {
+    const gl = this.gl, t = gl.createTexture(), d = new Uint8Array(64 ** 3); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 256;
+    gl.activeTexture(gl.TEXTURE2); gl.bindTexture(gl.TEXTURE_3D, t); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 1); gl.texImage3D(gl.TEXTURE_3D, 0, gl.R8, 64, 64, 64, 0, gl.RED, gl.UNSIGNED_BYTE, d); gl.pixelStorei(gl.UNPACK_ALIGNMENT, 4);
+    gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MIN_FILTER, gl.LINEAR); gl.texParameteri(gl.TEXTURE_3D, gl.TEXTURE_MAG_FILTER, gl.LINEAR); gl.activeTexture(gl.TEXTURE0);
+  }
+  multisample(w, h) { // antialiased target for scenes with solid models
+    const gl = this.gl, m = this.ms; if (m && m.w === w && m.h === h) return m.ok; if (m) { gl.deleteFramebuffer(m.fb); gl.deleteRenderbuffer(m.c); gl.deleteRenderbuffer(m.d); }
+    const fb = gl.createFramebuffer(), c = gl.createRenderbuffer(), d = gl.createRenderbuffer(); gl.bindFramebuffer(gl.FRAMEBUFFER, fb);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, c); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.maxMs, this.hdr ? gl.RGBA16F : gl.RGBA8, w, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.COLOR_ATTACHMENT0, gl.RENDERBUFFER, c);
+    gl.bindRenderbuffer(gl.RENDERBUFFER, d); gl.renderbufferStorageMultisample(gl.RENDERBUFFER, this.maxMs, gl.DEPTH_COMPONENT24, w, h); gl.framebufferRenderbuffer(gl.FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, d);
+    const ok = this.maxMs > 1 && gl.checkFramebufferStatus(gl.FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE; this.ms = { fb, c, d, w, h, ok }; return ok;
+  }
+  full(name, cam, vals) { // a shader over the whole screen, given the camera ray
+    const gl = this.gl, u = this.use(name); gl.bindVertexArray(this.empty); gl.disable(gl.DEPTH_TEST); gl.uniform3fv(u.eye, cam.eye); gl.uniformMatrix3fv(u.basis, false, cam.basis); gl.uniform2fv(u.fov, cam.fov); gl.uniform1i(u.nz, 2);
+    for (const k in vals) if (u[k]) { if (vals[k].length) gl.uniform3fv(u[k], vals[k]); else gl.uniform1f(u[k], vals[k]); } gl.drawArrays(gl.TRIANGLES, 0, 3); gl.enable(gl.DEPTH_TEST);
+  }
+  mesh(g, max) {
+    const gl = this.gl, vao = gl.createVertexArray(), b = [gl.createBuffer(), gl.createBuffer(), gl.createBuffer()], inst = new Float32Array(max * 12); gl.bindVertexArray(vao);
+    gl.bindBuffer(gl.ARRAY_BUFFER, b[0]); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(g.v), gl.STATIC_DRAW); [[0, 3, 0], [1, 3, 12], [2, 4, 24]].forEach(([i, n, o]) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, n, gl.FLOAT, false, 40, o); });
+    gl.bindBuffer(gl.ARRAY_BUFFER, b[1]); gl.bufferData(gl.ARRAY_BUFFER, inst, gl.DYNAMIC_DRAW); for (let i = 0; i < 3; i++) { gl.enableVertexAttribArray(3 + i); gl.vertexAttribPointer(3 + i, 4, gl.FLOAT, false, 48, i * 16); gl.vertexAttribDivisor(3 + i, 1); }
+    gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, b[2]); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint16Array(g.i), gl.STATIC_DRAW); gl.bindVertexArray(null); return { vao, b, n: g.i.length, inst, max, k: 0 };
+  }
+  freeMesh(m) { const gl = this.gl; gl.deleteVertexArray(m.vao); m.b.forEach(b => gl.deleteBuffer(b)); }
+  drawMesh(cam, m, count, o) {
+    if (!count) return; const gl = this.gl, u = this.use('mesh', cam); gl.bindVertexArray(m.vao); gl.bindBuffer(gl.ARRAY_BUFFER, m.b[1]); gl.bufferSubData(gl.ARRAY_BUFFER, 0, m.inst.subarray(0, count * 12));
+    gl.uniform3fv(u.eye, cam.eye); gl.uniform3fv(u.sun, o.sun); gl.uniform3fv(u.light, o.light); gl.uniform3fv(u.fill, o.fill); gl.uniform1f(u.bump, o.bump); gl.uniform2fv(u.fog, o.fog); gl.uniform1i(u.nz, 2);
+    gl.drawElementsInstanced(gl.TRIANGLES, m.n, gl.UNSIGNED_SHORT, 0, count);
+  }
   use(name, cam) {
     const gl = this.gl, { p, u } = this.p[name]; gl.useProgram(p);
     if (cam && u.view) { gl.uniformMatrix4fv(u.view, false, cam.view); gl.uniform4fv(u.proj, cam.proj); }
     return u;
   }
-  begin() {
-    const gl = this.gl, t = this.rt[0];
-    gl.bindFramebuffer(gl.FRAMEBUFFER, t.fb); gl.viewport(0, 0, t.w, t.h);
+  begin(msaa) {
+    const gl = this.gl, t = this.rt[0]; this.multi = msaa && this.multisample(t.w, t.h);
+    gl.bindFramebuffer(gl.FRAMEBUFFER, this.multi ? this.ms.fb : t.fb); gl.viewport(0, 0, t.w, t.h);
     gl.depthMask(true); gl.clearColor(0, 0, 0, 1); gl.clear(gl.COLOR_BUFFER_BIT | gl.DEPTH_BUFFER_BIT);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE_MINUS_SRC_ALPHA); gl.enable(gl.DEPTH_TEST); gl.depthFunc(gl.LEQUAL);
   }
   end(fade, time, bloom) {
-    const gl = this.gl, rt = this.rt; gl.bindVertexArray(this.empty); gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.activeTexture(gl.TEXTURE0);
+    const gl = this.gl, rt = this.rt; gl.bindVertexArray(this.empty);
+    if (this.multi) { gl.bindFramebuffer(gl.READ_FRAMEBUFFER, this.ms.fb); gl.bindFramebuffer(gl.DRAW_FRAMEBUFFER, rt[0].fb); gl.blitFramebuffer(0, 0, rt[0].w, rt[0].h, 0, 0, rt[0].w, rt[0].h, gl.COLOR_BUFFER_BIT, gl.NEAREST); }
+    gl.disable(gl.DEPTH_TEST); gl.disable(gl.BLEND); gl.activeTexture(gl.TEXTURE0);
     const pass = (u, from, to) => { gl.bindFramebuffer(gl.FRAMEBUFFER, to.fb); gl.viewport(0, 0, to.w, to.h); gl.bindTexture(gl.TEXTURE_2D, from.tex); gl.uniform1i(u.tex, 0); gl.uniform2f(u.px, 1 / from.w, 1 / from.h); gl.drawArrays(gl.TRIANGLES, 0, 3); };
     let u = this.use('down'); for (let i = 1; i < rt.length; i++) pass(u, rt[i - 1], rt[i]);
     gl.enable(gl.BLEND); gl.blendFunc(gl.ONE, gl.ONE);
@@ -662,16 +754,161 @@ class BlackHole {
   dispose() { }
 }
 
+/* ---------- meshes ---------- */
+const lattice = new Float32Array(32768); { let s = 1234567; for (let i = 0; i < 32768; i++) { s = Math.imul(s ^ s >>> 15, 2246822519) + 1 | 0; lattice[i] = (s >>> 0) / 4294967296; } }
+function noise3(x, y, z) { // smooth value noise, repeats every 32 units
+  const X = Math.floor(x), Y = Math.floor(y), Z = Math.floor(z), f = t => t * t * (3 - 2 * t), u = f(x - X), v = f(y - Y), w = f(z - Z), g = (a, b, c) => lattice[(X + a & 31) + (Y + b & 31) * 32 + (Z + c & 31) * 1024];
+  return mix(mix(mix(g(0, 0, 0), g(1, 0, 0), u), mix(g(0, 1, 0), g(1, 1, 0), u), v), mix(mix(g(0, 0, 1), g(1, 0, 1), u), mix(g(0, 1, 1), g(1, 1, 1), u), v), w);
+}
+const fbm3 = (x, y, z) => { let a = .5, s = 0; for (let i = 0; i < 5; i++) { s += a * noise3(x, y, z); x = x * 2.03 + 7.1; y = y * 2.03 + 3.7; z = z * 2.03 + 5.3; a *= .5; } return s; };
+function icosphere(level) {
+  const t = (1 + Math.sqrt(5)) / 2, P = [[-1, t, 0], [1, t, 0], [-1, -t, 0], [1, -t, 0], [0, -1, t], [0, 1, t], [0, -1, -t], [0, 1, -t], [t, 0, -1], [t, 0, 1], [-t, 0, -1], [-t, 0, 1]].map(V.unit);
+  let F = [[0, 11, 5], [0, 5, 1], [0, 1, 7], [0, 7, 10], [0, 10, 11], [1, 5, 9], [5, 11, 4], [11, 10, 2], [10, 7, 6], [7, 1, 8], [3, 9, 4], [3, 4, 2], [3, 2, 6], [3, 6, 8], [3, 8, 9], [4, 9, 5], [2, 4, 11], [6, 2, 10], [8, 6, 7], [9, 8, 1]];
+  for (; level--;) { const M = new Map(), m = (a, b) => { const k = a < b ? a * 65536 + b : b * 65536 + a; if (!M.has(k)) { M.set(k, P.length); P.push(V.unit(V.add(P[a], P[b]))); } return M.get(k); }; F = F.flatMap(([a, b, c]) => { const x = m(a, b), y = m(b, c), z = m(c, a); return [[a, x, z], [b, y, x], [c, z, y], [x, y, z]]; }); }
+  return { P, F };
+}
+function rock(seed, level) { // a lumpy, cratered boulder about one unit across its radius
+  let s = seed * 9301 + 49297; const r = () => (s = (s * 9301 + 49297) % 233280) / 233280, { P, F } = icosphere(level), o = r() * 20, ax = [1, .62 + r() * .3, .7 + r() * .28];
+  const pits = Array.from({ length: 22 }, () => [V.unit([r() - .5, r() - .5, r() - .5]), .12 + .45 * r() ** 2.2]);
+  const Q = P.map(d => { let h = .72 + .75 * (fbm3(d[0] * 1.3 + o, d[1] * 1.3 + o, d[2] * 1.3) - .22) + .12 * (Math.abs(noise3(d[0] * 4 + o, d[1] * 4, d[2] * 4) - .5) - .25);
+    for (const [c, w] of pits) { const q = Math.acos(clamp(V.dot(c, d), -1, 1)) / w; if (q < 1.5) h += w * (q < 1 ? .42 * (q * q - 1) + .1 * q ** 6 : .1 * ((1.5 - q) * 2) ** 2); } return [d[0] * h * ax[0], d[1] * h * ax[1], d[2] * h * ax[2]]; });
+  const N = Q.map(() => [0, 0, 0]); for (const [a, b, c] of F) { const n = V.cross(V.sub(Q[b], Q[a]), V.sub(Q[c], Q[a])); for (const i of [a, b, c]) for (let k = 0; k < 3; k++) N[i][k] += n[k]; }
+  return { v: Q.flatMap((q, i) => [...q, ...V.unit(N[i]), 1, 1, 1, .08]), i: F.flat() };
+}
+class Build { // collects simple solids into one mesh
+  constructor() { this.v = []; this.i = []; this.n = 0; }
+  vert(p, n, c) { this.v.push(...p, ...n, ...c); return this.n++; }
+  tube(a, b, r1, r2, c, seg = 10) {
+    const d = V.unit(V.sub(b, a)), u = V.unit(V.cross(Math.abs(d[1]) > .9 ? [1, 0, 0] : [0, 1, 0], d)), w = V.cross(d, u), at = (o, r, t) => o.map((x, k) => x + (u[k] * Math.cos(t) + w[k] * Math.sin(t)) * r), s = this.n;
+    for (let j = 0; j <= seg; j++) { const t = j / seg * TAU, n = at([0, 0, 0], 1, t); this.vert(at(a, r1, t), n, c); this.vert(at(b, r2, t), n, c); if (j) { const k = s + j * 2; this.i.push(k - 2, k, k - 1, k - 1, k, k + 1); } }
+    for (const [o, r, n] of [[a, r1, d.map(x => -x)], [b, r2, d]]) { const m = this.vert(o, n, c); for (let j = 0; j <= seg; j++) { const k = this.vert(at(o, r, j / seg * TAU), n, c); if (j) this.i.push(m, k - 1, k); } } return this;
+  }
+  box(o, s, c) { for (let k = 0; k < 3; k++) for (const g of [-1, 1]) { const n = [0, 0, 0]; n[k] = g; const a = (k + 1) % 3, b = (k + 2) % 3, q = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => { const p = o.slice(); p[k] += g * s[k] / 2; p[a] += x * s[a] / 2; p[b] += y * s[b] / 2; return this.vert(p, n, c); }); this.i.push(q[0], q[1], q[2], q[0], q[2], q[3]); } return this; }
+  lathe(prof, y0, c, seg = 64) { const s = this.n, m = prof.length; for (let j = 0; j <= seg; j++) { const t = j / seg * TAU; prof.forEach(([r, y], k) => { const A = prof[Math.max(0, k - 1)], B = prof[Math.min(m - 1, k + 1)], n = V.unit([(B[1] - A[1]) * Math.cos(t), -(B[0] - A[0]), (B[1] - A[1]) * Math.sin(t)]); this.vert([r * Math.cos(t), y0 + y, r * Math.sin(t)], n, c); if (j && k) { const e = s + j * m + k; this.i.push(e - m - 1, e - m, e - 1, e - 1, e - m, e); } }); } return this; }
+  truss(a, b, w, bays, c) { const d = V.unit(V.sub(b, a)), u = V.unit(V.cross(Math.abs(d[1]) > .9 ? [1, 0, 0] : [0, 1, 0], d)), x = V.cross(d, u), p = (i, k) => { const t = k * TAU / 3, o = a.map((q, j) => mix(q, b[j], i / bays)); return o.map((q, j) => q + (u[j] * Math.cos(t) + x[j] * Math.sin(t)) * w); }; for (let k = 0; k < 3; k++) { this.tube(p(0, k), p(bays, k), w * .11, w * .11, c, 5); for (let i = 0; i < bays; i++) { this.tube(p(i, k), p(i + 1, (k + 1) % 3), w * .055, w * .055, c, 4); this.tube(p(i, k), p(i, (k + 1) % 3), w * .055, w * .055, c, 4); } } return this; }
+}
+
+/* ---------- scene: asteroid field ---------- */
+class Asteroids {
+  constructor(r) {
+    this.r = r; this.title = 'Asteroid field'; this.bloom = .13; this.duration = 75; this.t = 0; this.msaa = true; this.scale = .85; this.far = 230; this.z = 0;
+    this.shapes = Array.from({ length: 6 }, (_, i) => [5, 3, 1].map(l => r.mesh(rock(i + 1, l), 900)));
+    this.sun = V.unit([-.86, .34, -.38]); const n = 2600; this.rocks = Array.from({ length: n }, (_, i) => {
+      const R = i < 26 ? rnd(3.5, 9) : Math.min(3.4, .13 * Math.pow(1 - Math.random() * .9985, -.55)), a = rnd(TAU), d = Math.sqrt(Math.random()) * 92, m = R * 1.5 + 1.7, k = rnd(.62, 1);
+      return { R, x: Math.cos(a) * (d + m), y: Math.sin(a) * (d * .5 + m), z: rnd(this.far), s: i % 6, ax: V.unit([gauss(), gauss(), gauss()]), w: gauss() * .35 / Math.sqrt(R + .3), ph: rnd(TAU), c: [k, k * rnd(.88, .97), k * rnd(.76, .92)], sd: rnd(40) }; });
+    const q = this.nd = 2400, look = new Float32Array(q * 5); this.dust = r.cloud(q, look); this.dp = Float32Array.from({ length: q * 3 }, (_, i) => i % 3 === 2 ? rnd(70) : gauss() * 11);
+    for (let i = 0; i < q; i++) look.set([rnd(.012, .045), 1, .86, .7, rnd(.2, .7)], i * 5);
+    this.giant = { pos: [0, 0, 0], R: 420, kind: 2, ring: 1, c1: [.62, .46, .36], c2: [.36, .26, .3], c3: [.86, .72, .56], atmo: [.2, .13, .1], seed: 77, tilt: .42, spin: 0 };
+    this.star = r.cloud(1, new Float32Array([330, 1, .86, .66, 3.2]));
+  }
+  path(z) { return [Math.sin(z * .011) * 9 + Math.sin(z * .027) * 2.5, Math.sin(z * .0083 + 1) * 5]; }
+  step(dt) {
+    this.t += dt; this.z += dt * (8.5 + 2.5 * Math.sin(this.t * .13)); const z = this.z, [x, y] = this.path(z), [a, b] = this.path(z + 26), f = V.unit([a - x, b - y, -26]), D = 5, yaw = Math.atan2(-f[0], -f[2]), pitch = Math.asin(-f[1]);
+    this.eye = [x, y, 0]; this.cam = { t: V.add(this.eye, f, D), y: yaw + .22 * Math.sin(this.t * .09), p: pitch + .07 * Math.sin(this.t * .07), d: D }; // the world slides past; the camera stays near the origin
+    const P = this.dust.pos, L = 70; for (let i = 0; i < this.nd; i++) { const w = ((this.dp[i * 3 + 2] - z) % L + L) % L, q = this.path(z + L - w - 6); P[i * 3] = q[0] + this.dp[i * 3]; P[i * 3 + 1] = q[1] + this.dp[i * 3 + 1] * .7; P[i * 3 + 2] = -(L - w - 6); }
+    this.giant.pos = [x + 560, y - 90, -1500]; this.star.pos.set(V.add(this.eye, this.sun, 2400)); this.giant.spin += dt * .01;
+  }
+  detail() { return 'Flying through at close range; real belts are far emptier'; }
+  draw(cam, time) {
+    const r = this.r, F = this.far; r.full('sky', cam, { gain: .8 }); r.drawCloud(cam, r.stars, false, true); r.drawCloud(cam, this.star);
+    const L = V.add(this.giant.pos, this.sun, 1e5); r.drawBody(cam, this.giant, L, time); r.drawRing(cam, this.giant, L);
+    const lists = this.shapes.map(s => s.map(m => (m.k = 0, m))), e = cam.eye, B = cam.basis, H = r.rt[0].h * cam.proj[1] * .5;
+    for (const k of this.rocks) {
+      const ahead = ((k.z - this.z) % F + F) % F - 14, q = this.path(this.z + ahead), X = q[0] + k.x, Y = q[1] + k.y, Z = -ahead, dx = X - e[0], dy = Y - e[1], dz = Z - e[2], dep = -(dx * B[6] + dy * B[7] + dz * B[8]); if (dep < -k.R * 1.5) continue;
+      const d = Math.hypot(dx, dy, dz), px = k.R * H / Math.max(d, .5); if (px < .5) continue; const m = lists[k.s][px > 90 ? 0 : px > 14 ? 1 : 2]; if (m.k >= m.max) continue;
+      m.inst.set([X, Y, Z, k.R, k.ax[0], k.ax[1], k.ax[2], k.ph + k.w * this.t, k.c[0], k.c[1], k.c[2], k.sd], m.k++ * 12);
+    }
+    for (const s of lists) for (const m of s) r.drawMesh(cam, m, m.k, { sun: this.sun, light: [3.5, 3.05, 2.5], fill: [.02, .024, .036], bump: 1, fog: [F * .78, F * .93] });
+    r.drawCloud(cam, this.dust);
+  }
+  dispose() { this.shapes.flat().forEach(m => this.r.freeMesh(m)); this.r.freeCloud(this.dust); this.r.freeCloud(this.star); }
+}
+
+/* ---------- scene: supernova ---------- */
+class Supernova {
+  constructor(r) {
+    this.r = r; this.title = 'Supernova'; this.duration = 72; this.t = 0; this.yaw = rnd(TAU); this.scale = .7; this.bloom = .16; this.boom = 13; this.off = [rnd(9), rnd(9), rnd(9)];
+    const n = this.n = 9000, look = new Float32Array(n * 5); this.cloud = r.cloud(n, look); this.dir = new Float32Array(n * 4); // knots thrown out along streamers
+    const jets = Array.from({ length: 170 }, () => V.unit([gauss(), gauss(), gauss()])); for (let i = 0; i < n; i++) { const j = jets[Math.floor(Math.random() ** 1.4 * 170)], s = .035 + .16 * Math.random() ** 2, d = V.unit([j[0] + gauss() * s, j[1] + gauss() * s, j[2] + gauss() * s]); this.dir.set([...d, .5 + .72 * Math.random() ** .7], i * 4); const h = Math.random(); look.set([rnd(.03, .085), ...(h < .5 ? [1, .42, .2] : h < .8 ? [1, .8, .5] : [.4, .8, 1]), 0], i * 5); }
+    this.base = look.slice(); this.star = { pos: [0, 0, 0], R: 2, kind: 0, c1: [2.6, .95, .3], c2: [1.5, .3, .06], seed: 3 }; this.glow = r.cloud(2, new Float32Array(10));
+  }
+  step(dt, time) {
+    this.t += dt; this.yaw += dt * .035; const a = this.t - this.boom, s = this.star, g = this.glow.look;
+    this.age = Math.max(0, a); this.R = 9.5 * (1 - Math.exp(-this.age / 15)) + this.age * .05 + .01;
+    if (a < 0) { const sink = clamp((a + .9) / .9, 0, 1), pulse = 1 + .035 * Math.sin(this.t * 1.7) + .02 * Math.sin(this.t * 4.1); s.R = 2 * pulse * (1 - .82 * sink ** 2); const h = 1 + sink * 1.5; s.c1 = [2.6 * h, .95 + sink * 3, .3 + sink * 4]; s.c2 = [1.5 * h, .3 + sink * 2, .06 + sink * 3]; }
+    const flash = a < 0 ? 0 : (1 - Math.exp(-a / .12)) * Math.exp(-a / 2.6), P = this.cloud.pos, L = this.cloud.look, D = this.dir, R = this.R, fade = a < 0 ? 0 : .8 * Math.exp(-a / 26) * clamp(a * 1.4, 0, 1), hot = Math.exp(-this.age / 5);
+    for (let i = 0; i < this.n; i++) { const q = i * 4, k = D[q + 3] * R; P[i * 3] = D[q] * k; P[i * 3 + 1] = D[q + 1] * k; P[i * 3 + 2] = D[q + 2] * k; const j = i * 5; L[j + 1] = mix(this.base[j + 1], 1, hot); L[j + 2] = mix(this.base[j + 2], .9, hot); L[j + 3] = mix(this.base[j + 3], .75, hot); L[j + 4] = fade * (.35 + .65 * ((i * .618) % 1)); }
+    g.set([a < 0 ? s.R * 5 : 6 + 34 * flash, 1, a < 0 ? .4 : .88, a < 0 ? .15 : .75, a < 0 ? .22 : 3.2 * flash], 0); g.set([a < 0 ? .01 : .55, .65, .8, 1, a < 1 ? 0 : clamp((a - 5) / 6, 0, 1) * 1.6], 5);
+    this.cam = { t: [0, 0, 0], y: this.yaw, p: .22 + .16 * Math.sin(this.t * .07), d: a < 0 ? 11 - this.t * .12 : mix(9.4, 25, ease(clamp(a / 24, 0, 1))) };
+  }
+  detail() { const a = this.t - this.boom; return a < -.9 ? 'A dying red supergiant' : a < 1.5 ? 'The core collapses' : a < 26 ? 'The outer layers blow away' : 'The remnant, with a neutron star left at the center'; }
+  draw(cam, time) {
+    const r = this.r, a = this.age; r.full('sky', cam, { gain: .7 }); r.drawCloud(cam, r.stars, false, true); if (this.t < this.boom) r.drawBody(cam, this.star, [0, 9, 0], time * 2);
+    if (a > 0) { r.full('nova', cam, { R: this.R, age: a, seed: this.off }); r.drawCloud(cam, this.cloud, true); } r.drawCloud(cam, this.glow, true);
+  }
+  dispose() { this.r.freeCloud(this.cloud); this.r.freeCloud(this.glow); }
+}
+
+/* ---------- scene: pulsar ---------- */
+class Pulsar {
+  constructor(r) { this.r = r; this.title = 'Pulsar'; this.duration = 60; this.t = 0; this.yaw = rnd(TAU); this.scale = .7; this.bloom = .17; this.tilt = .86; this.L = new Lines(36 * 52); this.star = { pos: [0, 0, 0], R: .34, kind: 0, c1: [2.4, 3.2, 4.6], c2: [1.3, 2, 3.6], seed: 1, spin: 0 }; this.glow = r.cloud(1, new Float32Array(5)); }
+  step(dt) { this.t += dt; this.yaw += dt * .05; this.ph = this.t * 1.75; this.star.spin = this.ph; this.cam = { t: [0, 0, 0], y: this.yaw, p: .34 + .22 * Math.sin(this.t * .09), d: 11.5 - 2.8 * Math.sin(this.t * .06) }; const i = this.tilt; this.m = [Math.sin(i) * Math.cos(this.ph), Math.cos(i), -Math.sin(i) * Math.sin(this.ph)]; }
+  detail() { return 'A neutron star the size of a city, slowed down so you can see it spin'; }
+  draw(cam, time) {
+    const r = this.r, L = this.L, m = this.m, u = V.unit(V.cross([0, 1, 0], m)), w = V.cross(m, u); r.full('sky', cam, { gain: .6 }); r.drawCloud(cam, r.stars, false, true); r.drawBody(cam, this.star, [0, 9, 0], time * 3);
+    L.clear(); for (const [q, S] of [[12, 1.5], [12, 2.6], [12, 4.2]]) for (let k = 0; k < q; k++) { const p = (k + S) / q * TAU, c = Math.cos(p), s = Math.sin(p), a0 = Math.asin(Math.sqrt(.36 / S)); for (let j = 0; j <= 46; j++) { const th = mix(a0, Math.PI - a0, j / 46), R = S * Math.sin(th) ** 2, x = R * Math.sin(th), y = R * Math.cos(th); L.add(...[0, 1, 2].map(n => m[n] * y + (u[n] * c + w[n] * s) * x), .34, .5, 1, .3 / (.5 + R * .5)); } L.cut(); } // dipole field lines
+    r.drawLines(cam, L, 1.3); r.full('pulsar', cam, { time: this.t, ph: this.ph, tilt: this.tilt });
+    const v = V.unit(cam.eye), al = Math.acos(Math.min(1, Math.abs(V.dot(v, m)))), k = Math.exp(-al * al / .05); this.glow.look.set([1.7 + 3.4 * k, .62, .78, 1, .9 + 1.6 * k]); r.drawCloud(cam, this.glow, true); // brightens as a beam swings past us
+  }
+  dispose() { this.r.freeCloud(this.glow); }
+}
+
+/* ---------- scene: Voyager 1 ---------- */
+const REC = 3 / 10 * TAU + TAU / 20; // which side of the body carries the Golden Record
+function voyagerMesh() { // metres; +y points at Earth, where the big dish looks
+  const g = new Build(), white = [.82, .82, .8, .25], grey = [.42, .43, .45, .5], dark = [.05, .05, .055, .3], gold = [1, .66, .2, 1], foil = [.5, .36, .17, .8], black = [.022, .022, .025, .45], y0 = .28, f = 1.24, dish = o => Array.from({ length: 22 }, (_, i) => { const r = .06 + i / 21 * 1.77; return [r, r * r / 4 / f + o]; });
+  g.lathe(dish(0), y0, white, 72).lathe(dish(-.035), y0, [.6, .6, .6, .2], 72).lathe([[1.83, 1.83 ** 2 / 4 / f - .035], [1.86, .67], [1.83, 1.83 ** 2 / 4 / f]], y0, white, 72);
+  for (let k = 0; k < 3; k++) { const a = k * TAU / 3 + .5; g.tube([Math.cos(a) * 1.05, y0 + .23, Math.sin(a) * 1.05], [Math.cos(a) * .16, y0 + 1.2, Math.sin(a) * .16], .016, .016, grey, 6); } g.tube([0, y0 + 1.14, 0], [0, y0 + 1.25, 0], .27, .22, white, 28).tube([0, y0, 0], [0, y0 + .3, 0], .13, .08, grey, 16);
+  const bus = (y1, y2, r, c) => { for (let k = 0; k < 10; k++) { const a = k / 10 * TAU, b = (k + 1) / 10 * TAU, m = (a + b) / 2, n = [Math.cos(m), 0, Math.sin(m)], P = (t, y) => [Math.cos(t) * r, y, Math.sin(t) * r], q = [P(a, y1), P(b, y1), P(b, y2), P(a, y2)].map(p => g.vert(p, n, k % 3 ? c : foil)); g.i.push(q[0], q[1], q[2], q[0], q[2], q[3]); } };
+  bus(-.58, -.1, .89, dark); g.tube([0, -.585, 0], [0, -.58, 0], .88, .88, black, 10).tube([0, -.1, 0], [0, -.095, 0], .88, .88, grey, 10).tube([0, -.85, 0], [0, -.58, 0], .3, .42, grey, 20);
+  for (let k = 0; k < 10; k++) { const a = k / 10 * TAU, c = Math.cos(a), s = Math.sin(a); g.tube([c * .9, -.6, s * .9], [c * .9, -.08, s * .9], .02, .02, grey, 6); if (k % 2) g.tube([c * .86, -.1, s * .86], [c * .95, y0 + .16, s * .95], .014, .014, grey, 5); }
+  { const m = REC, n = [Math.cos(m), 0, Math.sin(m)], o = V.add([0, -.34, 0], n, .855), q = d => V.add(o, n, d); g.tube(q(0), q(.03), .19, .19, gold, 48); for (const r of [.17, .12, .07]) g.tube(q(.03), q(.033), r, r - .012, [1, .74, .3, 1], 40); g.tube(q(.03), q(.045), .02, .02, grey, 10); } // the Golden Record
+  const A = [.8, -.35, .15], E = [3.6, -.75, .3]; g.truss(A, E, .1, 9, grey); for (let k = 0; k < 3; k++) { const a = [2.05 + k * .6, -.62 - k * .085, .24 + k * .02], b = V.add(a, V.unit(V.sub(E, A)), .52); g.tube(a, b, .2, .2, [.09, .09, .1, .5], 18); for (let j = 0; j < 6; j++) { const t = j / 6 * TAU, o = [0, Math.cos(t) * .24, Math.sin(t) * .24]; g.tube(V.add(a, o), V.add(b, o), .035, .035, dark, 5); } } // power sources
+  const S = [-.8, -.3, -.1], T = [-3, -.12, -.25]; g.truss(S, T, .12, 7, grey).box([-3.1, -.2, -.25], [.42, .5, .42], foil).box([-3.12, .16, -.25], [.3, .22, .5], dark).tube([-3.15, -.2, -.45], [-3.15, -.2, -1.15], .13, .13, white, 20).tube([-2.95, -.38, -.45], [-2.95, -.38, -.85], .08, .1, dark, 16).tube([-3.3, .05, 0], [-3.3, .05, .5], .16, .2, grey, 20).tube([-1.7, -.05, -.2], [-1.7, .2, -.2], .13, .13, white, 14).box([-2.2, .02, -.2], [.3, .22, .3], dark); // cameras and instruments
+  g.truss([.35, -.55, .75], [2.4, -2.6, 12.2], .13, 44, [.62, .6, .55, .4]).tube([1.3, -1.52, 6.2], [1.3, -1.3, 6.2], .1, .1, white, 12).tube([2.4, -2.6, 12.2], [2.42, -2.65, 12.5], .12, .12, white, 12); // magnetometer boom
+  g.tube([.2, -.6, -.8], [6.4, -4.2, -7.6], .02, .012, [.75, .75, .75, .3], 5).tube([-.2, -.6, -.8], [-6.9, -4.2, -7.1], .02, .012, [.75, .75, .75, .3], 5); return g;
+}
+class Voyager {
+  constructor(r) {
+    this.r = r; this.title = 'Voyager 1'; this.bloom = .12; this.duration = 80; this.t = 0; this.msaa = true; this.mesh = r.mesh(voyagerMesh(), 1); this.sun = V.unit([-.5, .46, -.73]);
+    const s = this.sun, ax = V.unit(V.cross([0, 1, 0], s)); this.mesh.inst.set([0, 0, 0, 1, ...ax, Math.acos(s[1]), 1, 1, 1, 0]); const th = Math.acos(s[1]), turn = v => { const c = V.cross(ax, v), q = V.dot(ax, v) * (1 - Math.cos(th)); return [0, 1, 2].map(i => v[i] * Math.cos(th) + c[i] * Math.sin(th) + ax[i] * q); }, n0 = turn([Math.cos(REC), 0, Math.sin(REC)]);
+    this.rec = V.add(turn([0, -.34, 0]), n0, .88); this.ry = Math.atan2(n0[0], n0[2]); this.rp = Math.asin(n0[1]); this.sy = Math.atan2(s[0], s[2]); this.dirn = wrap(this.ry - this.sy) < 0 ? -1 : 1;
+    this.home = r.cloud(2, new Float32Array([46, 1, .93, .8, 2.6, 190, 1, .8, .55, .13])); this.home.pos.set(V.add([0, 0, 0], s, 2500)); this.home.pos.set(V.add([0, 0, 0], s, 2500), 3);
+    const n = this.n = 700, look = new Float32Array(n * 5); this.dust = r.cloud(n, look); this.dp = Float32Array.from({ length: n * 3 }, () => rnd(-22, 22)); for (let i = 0; i < n; i++) look.set([rnd(.012, .03), .7, .8, 1, rnd(.08, .3)], i * 5);
+  }
+  step(dt) {
+    this.t += dt; this.yaw += dt * .062; const s = this.sun, P = this.dust.pos, D = this.dp; // specks drift toward the Sun as the probe moves away from it
+    for (let i = 0; i < D.length; i++) P[i] = ((D[i] + s[i % 3] * this.t * 1.1 + 22) % 44 + 44) % 44 - 22;
+    // open on the Golden Record, pull back to the whole craft, swing round toward the sunlit side, then let it shrink away
+    const u = ease(clamp((this.t - 5) / 17, 0, 1)), v = ease(clamp((this.t - 56) / 24, 0, 1)), y = this.sy + this.dirn * (2.25 - 1.75 * ease(clamp((this.t - 10) / 62, 0, 1)));
+    this.cam = { t: this.rec.map((q, i) => mix(q, [.3, -.5, .8][i], u)), y: this.ry + .12 * Math.sin(this.t * .2) + wrap(y - this.ry) * u, p: mix(this.rp + .1, .12 + .16 * Math.sin(this.t * .06), u), d: Math.exp(mix(mix(Math.log(1.15), Math.log(11), u), Math.log(27), v)) };
+  }
+  detail() { const y = (Date.now() - Date.UTC(2027, 0, 1)) / 31557600e3, au = 172.8 + 3.57 * y; return 'Now about ' + au.toFixed(1) + ' AU from the Sun (' + (au * .1495979).toFixed(1) + ' billion km), moving at 17 km/s'; }
+  draw(cam) { const r = this.r; r.full('sky', cam, { gain: .8 }); r.drawCloud(cam, r.stars, false, true); r.drawCloud(cam, this.home); r.drawMesh(cam, this.mesh, 1, { sun: this.sun, light: [1.22, 1.16, 1.06], fill: [.115, .12, .15], bump: 0, fog: [4e3, 5e3] }); r.drawCloud(cam, this.dust); }
+  dispose() { this.r.freeMesh(this.mesh); this.r.freeCloud(this.home); this.r.freeCloud(this.dust); }
+}
+
 /* ---------- controller ---------- */
-const SCENES = { solar: Solar, threebody: ThreeBody, galaxies: Galaxies, blackhole: BlackHole };
+const SCENES = { solar: Solar, asteroids: Asteroids, threebody: ThreeBody, supernova: Supernova, pulsar: Pulsar, galaxies: Galaxies, voyager: Voyager, blackhole: BlackHole };
 class SpaceSim {
   constructor(canvas, o = {}) {
     this.canvas = canvas; this.o = o; this.fps = o.fps === undefined ? 30 : o.fps; this.power = o.power || 'low-power'; this.list = (o.scenes || []).filter(n => SCENES[n]); if (!this.list.length) this.list = Object.keys(SCENES); this.cycle = o.cycle !== false; this.speed = o.speed || 1; this.paused = false; this.clock = 0; this.q = 1; this.slow = 0; this.fast = 0; this.user = { y: 0, p: 0, z: 1, idle: 99 }; this.label = '';
     this.r = new Renderer(canvas, this.power); this.load(SCENES[o.scene] ? o.scene : this.list[0]);
-    this.frame = this.frame.bind(this); this.lost = e => { e.preventDefault(); this.dead = true; }; this.back = () => { this.r = new Renderer(canvas, this.power); this.dead = false; this.load(this.name); };
+    this.frame = this.frame.bind(this); this.lost = e => { e.preventDefault(); this.dead = true; }; this.back = () => { this.r = new Renderer(canvas, this.power); this.dead = false; this.scene = null; this.load(this.name); };
     canvas.addEventListener('webglcontextlost', this.lost); canvas.addEventListener('webglcontextrestored', this.back);
   }
-  load(name) { if (this.scene && !this.dead) this.scene.dispose(); this.name = name; this.scene = new SCENES[name](this.r); this.time = 0; this.fade = 0; this.want = null; this.scene.step(1e-4, 0); if (this.o.onScene) this.o.onScene(name); }
+  load(name) { (this.qs = this.qs || {})[this.name] = this.q; this.q = this.qs[name] || 1; this.slow = this.fast = 0; // each scene keeps the resolution this machine can manage for it
+    if (this.scene && !this.dead) this.scene.dispose(); this.name = name; this.scene = new SCENES[name](this.r); this.time = 0; this.fade = 0; this.want = null; this.scene.step(1e-4, 0); if (this.o.onScene) this.o.onScene(name); }
   setScene(name) { if (SCENES[name] && name !== this.name) { this.want = name; if (this.paused || !this.raf) { this.load(name); this.fade = 1; this.render(); } } else this.want = null; }
   next() { const k = this.list, n = k[(k.indexOf(this.want || this.name) + 1) % k.length]; if (n === this.name) this.want = n; else this.setScene(n); } // a lone scene restarts
   orbit(dx, dy) { const u = this.user; u.y -= dx; u.p += dy; u.idle = 0; if (this.paused) this.render(); }
@@ -695,7 +932,7 @@ class SpaceSim {
     if (c.width !== W || c.height !== H) { c.width = W; c.height = H; }
     const s = this.scene, k = this.q * (s.scale || 1); this.r.resize(Math.max(2, Math.round(W * k)), Math.max(2, Math.round(H * k)));
     const m = s.cam, u = this.user, cam = camera(m.t, m.y + u.y, clamp(m.p + u.p, -1.5, 1.5), m.d * u.z, W / H);
-    this.r.begin(); s.draw(cam, this.clock); this.r.end(ease(this.fade), this.clock, s.bloom);
+    this.r.begin(s.msaa); s.draw(cam, this.clock); this.r.end(ease(this.fade), this.clock, s.bloom);
     const l = s.title + '|' + s.detail(); if (l !== this.label) { this.label = l; if (this.o.onLabel) this.o.onLabel(...l.split('|')); }
   }
   destroy() { this.stop(); this.canvas.removeEventListener('webglcontextlost', this.lost); this.canvas.removeEventListener('webglcontextrestored', this.back); const e = this.r.gl.getExtension('WEBGL_lose_context'); if (e) e.loseContext(); }
