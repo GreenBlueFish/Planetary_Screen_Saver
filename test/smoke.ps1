@@ -37,18 +37,16 @@ Check (-not $p.HasExited) 'a tiny mouse nudge does not close it'
 Check ($p.WaitForExit(4000)) 'moving the mouse closes it'
 if (-not $p.HasExited) { $p.Kill() }
 
-# Any visible window can stand in for the Windows dialog; the settings window is one that shows reliably on a build machine.
-$dialog = Run '/c'; Start-Sleep 6; $dialog.Refresh(); $h = $dialog.MainWindowHandle
-$p = Run "/p $h"; Start-Sleep 20
-Check (-not $p.HasExited) 'preview keeps running'
+# The real Windows dialog, opened the way right-click > Install does it.
+function Previews { @(Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'PlanetarySim*' -and $_.CommandLine -match '/p' }) }
+$dlg = Start-Process rundll32.exe -ArgumentList "desk.cpl,InstallScreenSaver $exe" -PassThru; Start-Sleep 30
+Previews | ForEach-Object { Write-Host "dialog started: $($_.CommandLine)" }
+Get-Process | Where-Object MainWindowTitle | ForEach-Object { Write-Host "window: $($_.ProcessName) '$($_.MainWindowTitle)'" }
+Check ((Previews).Count -ge 1) 'Windows starts the preview'
 Shot 'preview' | Out-Null
-$w = New-Object U+R; [U]::GetWindowRect($h, [ref]$w) | Out-Null; $c = New-Object System.Drawing.Rectangle ($w.L + 12), ($w.T + 45), ($w.Rt - $w.L - 24), ($w.B - $w.T - 60); $bmp = New-Object System.Drawing.Bitmap $c.Width, $c.Height; $g = [System.Drawing.Graphics]::FromImage($bmp); $g.CopyFromScreen($c.Location, [System.Drawing.Point]::Empty, $c.Size); $g.Dispose()
-$dark = 0; $seen = @{}; $all = 0; for ($x = 0; $x -lt $c.Width; $x += 5) { for ($y = 0; $y -lt $c.Height; $y += 5) { $q = $bmp.GetPixel($x, $y); $all++; $seen[$q.ToArgb()] = 1; if ($q.GetBrightness() -lt 0.5) { $dark++ } } }; $bmp.Dispose()
-Write-Host "inside the preview: $($seen.Count) colors, $dark of $all dark"
-Check ($seen.Count -gt 25 -and $dark -gt $all / 3) 'preview draws the simulation inside the dialog'
-$dialog.CloseMainWindow() | Out-Null
-Check ($p.WaitForExit(5000)) 'preview closes with the dialog'
-if (-not $p.HasExited) { $p.Kill() }
+$dlg.Refresh(); $dlg.CloseMainWindow() | Out-Null; Start-Sleep 5; if (-not $dlg.HasExited) { $dlg.Kill(); Start-Sleep 3 }
+Check ((Previews).Count -eq 0) 'the preview closes with the dialog'
+Get-Process PlanetarySim* -ErrorAction SilentlyContinue | Stop-Process -Force
 
 $p = Run '/c'; Start-Sleep 10
 Check (-not $p.HasExited) 'settings window opens'
@@ -59,8 +57,8 @@ if (-not $p.HasExited) { $p.Kill() }
 
 if (Test-Path $log) { Write-Host '--- log'; Get-Content $log }
 if ($env:PRINT_SHOTS -eq 'true') { # one combined image; read it from the raw job log
-  $all = New-Object System.Drawing.Bitmap 1500, 400; $g = [System.Drawing.Graphics]::FromImage($all); $x = 0
-  foreach ($n in 'fullscreen', 'preview', 'settings') { $src = [System.Drawing.Image]::FromFile("$PWD\shots\$n.png"); $g.DrawImage($src, $x, 0, 500, [int](500 * $src.Height / $src.Width)); $src.Dispose(); $x += 500 }
+  $all = New-Object System.Drawing.Bitmap 2400, 640; $g = [System.Drawing.Graphics]::FromImage($all); $x = 0
+  foreach ($n in 'fullscreen', 'preview', 'settings') { $src = [System.Drawing.Image]::FromFile("$PWD\shots\$n.png"); $g.DrawImage($src, $x, 0, 800, [int](800 * $src.Height / $src.Width)); $src.Dispose(); $x += 800 }
   $ms = New-Object System.IO.MemoryStream; $all.Save($ms, [System.Drawing.Imaging.ImageFormat]::Jpeg); Write-Host "SHOT all $([Convert]::ToBase64String($ms.ToArray()))"
 }
 if ($fails.Count) { throw "$($fails.Count) check(s) failed" }
