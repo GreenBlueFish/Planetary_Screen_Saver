@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Space simulation</title>
+<meta name="claude:search" content="Full-screen WebGL space simulation made to sit behind a screensaver. Cycles through four scenes: the solar system at real planet positions, three-body orbits, two galaxies colliding, and a black hole bending light. Drag to look around, scroll to zoom, or pick a scene from the bar at the bottom. Dark, glowing, cinematic orrery.">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<style>
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:#000;color:#f4efe6;color-scheme:dark;font:16px/1.4 "Avenir Next","Segoe UI",system-ui,sans-serif;overflow:hidden}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block;touch-action:none;cursor:grab}
+canvas:active{cursor:grabbing}
+.ui{position:fixed;inset:auto 0 0;display:flex;flex-wrap:wrap;align-items:end;justify-content:space-between;gap:12px 24px;padding:20px 24px;transition:opacity .6s;pointer-events:none;text-shadow:0 1px 6px #000}
+.idle .ui{opacity:0}.idle canvas{cursor:none}.ui:focus-within{opacity:1}
+h1{font-size:22px;font-weight:600;line-height:1.2;margin:0}
+p{margin:2px 0 0;font-variant-numeric:tabular-nums;color:#cfc8bb}
+nav{display:flex;flex-wrap:wrap;gap:4px;pointer-events:auto}
+.idle nav{pointer-events:none}
+button{font:inherit;min-height:44px;padding:0 14px;border:0;border-radius:8px;background:#0009;color:inherit;cursor:pointer}
+button:hover{background:#333c}button:focus-visible{outline:2px solid #ffb45c}
+button[aria-pressed=true]{background:#f4efe6;color:#111;text-shadow:none}
+#err{position:fixed;inset:0;display:grid;place-content:center;padding:24px;text-align:center}#err[hidden]{display:none}
+@media(max-width:600px){.ui{padding:14px}button{padding:0 11px}}
+</style></head><body>
+<canvas id="c" aria-label="Space simulation"></canvas>
+<div id="err" hidden>This needs WebGL2, which this browser or device has turned off.</div>
+<div class="ui"><div><h1 id="t"></h1><p id="d"></p></div>
+<nav aria-label="Controls"><button data-s="solar">Solar system</button><button data-s="threebody">Three-body</button><button data-s="galaxies">Galaxies</button><button data-s="blackhole">Black hole</button><button id="cy">Auto-cycle</button><button id="pa">Pause</button><button id="fs">Full screen</button></nav></div>
+<script src="space-sim.js"></script>
+<script>{
+const $=i=>document.getElementById(i),c=$('c'),B=[...document.querySelectorAll('[data-s]')],hash=()=>location.hash.slice(1);
+let sim;
+try{sim=new SpaceSim(c,{scene:hash()||'solar',onLabel(t,d){$('t').textContent=t;$('d').textContent=d},onScene(n){B.forEach(b=>b.setAttribute('aria-pressed',b.dataset.s===n))}})}catch(e){console.error(e);$('err').hidden=false;document.querySelector('.ui').hidden=true}
+if(sim){
+window.sim=sim;
+let timer;const wake=()=>{document.body.classList.remove('idle');clearTimeout(timer);timer=setTimeout(()=>document.body.classList.add('idle'),3500)};
+for(const e of['pointermove','pointerdown','keydown','wheel'])addEventListener(e,wake,{passive:true});wake();
+const cyc=v=>{sim.cycle=v;$('cy').setAttribute('aria-pressed',v)},pause=v=>{sim.paused=v;$('pa').textContent=v?'Play':'Pause'};
+const pick=n=>{cyc(false);sim.setScene(n)};
+B.forEach(b=>b.onclick=()=>pick(b.dataset.s));$('cy').onclick=()=>cyc(!sim.cycle);$('pa').onclick=()=>pause(!sim.paused);
+const full=()=>{const p=document.fullscreenElement?document.exitFullscreen():document.documentElement.requestFullscreen?.();p?.catch(()=>{$('fs').textContent='Full screen blocked'})};$('fs').onclick=full;
+if(!document.fullscreenEnabled)$('fs').hidden=true;
+addEventListener('hashchange',()=>SpaceSim.scenes.includes(hash())&&pick(hash()));
+addEventListener('keydown',e=>{if(e.ctrlKey||e.metaKey||e.altKey)return;const n=SpaceSim.scenes[e.key-1];if(n)pick(n);else if(e.key==='f')full();else if(e.key===' '&&e.target.tagName!=='BUTTON'){e.preventDefault();pause(!sim.paused)}});
+const pts=new Map();
+c.onpointerdown=e=>{c.setPointerCapture(e.pointerId);pts.set(e.pointerId,[e.clientX,e.clientY])};
+c.onpointermove=e=>{const p=pts.get(e.pointerId);if(!p)return;const gap=()=>{const[a,b]=[...pts.values()];return Math.hypot(a[0]-b[0],a[1]-b[1])||1};
+ if(pts.size===2){const g=gap();pts.set(e.pointerId,[e.clientX,e.clientY]);sim.zoom(g/gap())}else{sim.orbit((e.clientX-p[0])*.005,(e.clientY-p[1])*.005);pts.set(e.pointerId,[e.clientX,e.clientY])}};
+c.onpointerup=c.onpointercancel=e=>pts.delete(e.pointerId);
+c.addEventListener('wheel',e=>{e.preventDefault();sim.zoom(Math.exp(clampW(e.deltaY)*.0015))},{passive:false});function clampW(d){return Math.max(-120,Math.min(120,d))}
+addEventListener('resize',()=>sim.paused&&sim.render());
+cyc(!hash());
+if(matchMedia('(prefers-reduced-motion:reduce)').matches){sim.fade=1;sim.render();pause(true)}
+sim.start();
+}}</script></body></html>
