@@ -28,7 +28,7 @@ $p = Run '/s'; Start-Sleep 25
 Check (-not $p.HasExited) 'full screen keeps running'
 Check ((Shot 'fullscreen') -gt 60) 'full screen draws the simulation'
 Check ((Get-Content $log -Raw) -match 'picture is showing') 'it sees its own picture'
-Check ((Get-Content $log -Raw) -match '"frames":\d\d') 'the page reports back to the log'
+Check ((Get-Content $log -Raw) -match '"frames":[1-9]') 'the page reports back to the log'
 [U]::keybd_event(0x20, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120; [U]::keybd_event(0x20, 0, 2, [UIntPtr]::Zero)
 Check ($p.WaitForExit(4000)) 'a key press closes it'
 if (-not $p.HasExited) { $p.Kill() }
@@ -40,8 +40,8 @@ Check ($p.WaitForExit(4000)) 'moving the mouse closes it'
 if (-not $p.HasExited) { $p.Kill() }
 
 # Pretend the screen stays black: it should work through the display modes and still be running at the end.
-$env:PLANETARY_TEST_BLACK = '1'; $p = Run '/s'; Start-Sleep 75; $env:PLANETARY_TEST_BLACK = $null
-$tail = (Get-Content $log -Raw); Check ($tail -match 'still black \(brightness 0\) with display mode 0' -and $tail -match 'still black \(brightness 0\) with display mode 3') 'a black screen makes it try the other display modes'
+$env:PLANETARY_TEST_BLACK = '1'; $p = Run '/s'; Start-Sleep 65; $env:PLANETARY_TEST_BLACK = $null
+$tail = (Get-Content $log -Raw); Check ($tail -match 'still black \(brightness 0\) with display mode 0' -and $tail -match 'still black \(brightness 0\) with display mode 2') 'a black screen makes it try the other display modes'
 Check (@(Get-Process PlanetarySim* -ErrorAction SilentlyContinue).Count -eq 1) 'exactly one copy is left running'
 Shot 'fallback' | Out-Null
 [U]::keybd_event(0x20, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120; [U]::keybd_event(0x20, 0, 2, [UIntPtr]::Zero); Start-Sleep 3

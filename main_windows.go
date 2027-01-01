@@ -302,7 +302,6 @@ var displayModes = [][]string{
 	{"--disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection"},
 	{"--disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection", "--disable-direct-composition"},
 	{"--disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection", "--disable-gpu-compositing"},
-	{"--disable-features=CalculateNativeWinOcclusion,msSmartScreenProtection", "--use-angle=d3d11on12"},
 }
 
 func displayModePath() string { return filepath.Join(dataDir(), "display-mode.txt") }
@@ -451,15 +450,18 @@ func fullScreen(dir string) {
 	for i := range down {
 		down[i] = true // a key still held from launching must be let go first
 	}
+	polls := 0
 	onTimer = func() {
 		for k := 1; k < 255; k++ {
 			st, _, _ := pAsyncKeyState.Call(uintptr(k))
 			now := st&0x8000 != 0
-			if now && !down[k] {
+			tapped := st&1 != 0 && polls > 0 // pressed and let go since the last look
+			if (now || tapped) && !down[k] {
 				quit()
 			}
 			down[k] = now
 		}
+		polls++
 		var p point
 		pGetCursorPos.Call(uintptr(unsafe.Pointer(&p)))
 		if time.Since(began) < time.Second {
