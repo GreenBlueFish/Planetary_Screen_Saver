@@ -39,6 +39,14 @@ Check (-not $p.HasExited) 'a tiny mouse nudge does not close it'
 Check ($p.WaitForExit(4000)) 'moving the mouse closes it'
 if (-not $p.HasExited) { $p.Kill() }
 
+# Pretend the screen stays black: it should work through the display modes and still be running at the end.
+$env:PLANETARY_TEST_BLACK = '1'; $p = Run '/s'; Start-Sleep 75; $env:PLANETARY_TEST_BLACK = $null
+$tail = (Get-Content $log -Raw); Check ($tail -match 'still black \(brightness 0\) with display mode 0' -and $tail -match 'still black \(brightness 0\) with display mode 3') 'a black screen makes it try the other display modes'
+Check (@(Get-Process PlanetarySim* -ErrorAction SilentlyContinue).Count -eq 1) 'exactly one copy is left running'
+Shot 'fallback' | Out-Null
+[U]::keybd_event(0x20, 0, 0, [UIntPtr]::Zero); Start-Sleep -Milliseconds 120; [U]::keybd_event(0x20, 0, 2, [UIntPtr]::Zero); Start-Sleep 3
+Check (@(Get-Process PlanetarySim* -ErrorAction SilentlyContinue).Count -eq 0) 'a key press still closes it'
+
 # The real Windows dialog, opened the way right-click > Install does it.
 function Previews { @(Get-CimInstance Win32_Process | Where-Object { $_.Name -like 'PlanetarySim*' -and $_.CommandLine -match '/p' }) }
 $dlg = Start-Process rundll32.exe -ArgumentList "desk.cpl,InstallScreenSaver $exe" -PassThru; Start-Sleep 30

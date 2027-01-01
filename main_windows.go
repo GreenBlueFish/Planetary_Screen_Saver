@@ -18,6 +18,7 @@ import (
 	"runtime"
 	"strconv"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unsafe"
@@ -321,6 +322,9 @@ func displayMode() (n int, trying bool) {
 
 // brightest looks at what is really on the screen inside r and returns its brightest color value, 0 to 255, or -1 if it can't.
 func brightest(r rect) int {
+	if os.Getenv("PLANETARY_TEST_BLACK") != "" { // lets the test suite exercise the fallbacks
+		return 0
+	}
 	const w, h = 192, 120
 	screen, _, _ := pGetDC.Call(0)
 	if screen == 0 {
@@ -361,9 +365,14 @@ func brightest(r rect) int {
 
 // checkPicture makes sure something is visible. If the screen stays black it restarts with the next display mode,
 // and once one works it is remembered for next time.
-func checkPicture(r rect, mode int) {
+func checkPicture(r rect, mode int, loaded <-chan struct{}) {
+	select {
+	case <-loaded:
+	case <-time.After(15 * time.Second):
+		logf("the page has not reported in")
+	}
 	best := -1
-	for i := 0; i < 6; i++ {
+	for i := 0; i < 3; i++ {
 		time.Sleep(2 * time.Second)
 		if best = max(best, brightest(r)); best > 40 {
 			logf("picture is showing (brightness %d, display mode %d)", best, mode)
@@ -430,6 +439,7 @@ func fullScreen(dir string) {
 	s := loadSettings()
 	registerClass(appName, false)
 	mons := monitors()
+	loaded, once := make(chan struct{}), sync.Once{}
 	mode, _ := displayMode()
 	logf("full screen on %d monitor(s), %s power, display mode %d", len(mons), s.Mode, mode)
 
@@ -478,12 +488,15 @@ func fullScreen(dir string) {
 	pSetTimer.Call(panes[0].h, 1, 40, 0)
 	for _, p := range panes {
 		if p.primary || s.AllMonitors {
-			browser(p.h, "full-"+s.Mode, gpu(s), pageURL(dir, "saver.html", s.query(false)), func(m string) { logf("page: %.600s", m) })
+			browser(p.h, "full-"+s.Mode, gpu(s), pageURL(dir, "saver.html", s.query(false)), func(m string) {
+				logf("page: %.600s", m)
+				once.Do(func() { close(loaded) })
+			})
 		}
 	}
 	for _, m := range mons {
 		if m.primary || len(mons) == 1 {
-			go checkPicture(m.r, mode)
+			go checkPicture(m.r, mode, loaded)
 			break
 		}
 	}
